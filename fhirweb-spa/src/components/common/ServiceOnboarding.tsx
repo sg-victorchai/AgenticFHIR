@@ -1,38 +1,44 @@
 import { useEffect, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import AiBrandIcon from './AiBrandIcon';
+import DataSourcePanel from './DataSourcePanel';
 import { MarkdownMessageContent } from './AgentResponseFormatter';
 import {
   abandonOnboardingSession,
   createOnboardingSession,
-  getStorageArtifactsForSession,
   getOnboardingSession,
   listOnboardingSessions,
   OnboardingSessionSummary,
   pauseOnboardingSession,
-  rememberStorageArtifacts,
   sendOnboardingMessage,
-  StorageArtifact,
   streamOnboardingSession,
 } from '../../services/configuredAssetsService';
 
 type ChatMessage = { role: 'assistant' | 'user' | 'system'; content: string };
-const phases = ['Model', 'APIs', 'Workflow', 'Data Sources'];
+const phases = [
+  'Model',
+  'APIs',
+  'Data Sources',
+  'Logic',
+  'Events',
+  'Test Data',
+  'Test',
+  'Review & Promote',
+];
 const storageSkill = 'fhir4java-map-entity-storage';
 const ruleSkill = 'fhir4java-author-business-rule';
 const defaultSkill = 'fhir4java-model-resource-entity';
 const reconcileSkillPhases: Record<string, number> = {
   'fhir4java-model-resource-entity': 1,
   'fhir4java-define-entity-apis': 2,
-  'fhir4java-model-business-workflow': 3,
-  [storageSkill]: 4,
+  'fhir4java-model-business-workflow': 4,
+  [storageSkill]: 3,
 };
 
 const reconcilePhases = [
   { skill: 'fhir4java-model-resource-entity', label: 'Model' },
   { skill: 'fhir4java-define-entity-apis', label: 'APIs' },
-  { skill: 'fhir4java-model-business-workflow', label: 'Workflow' },
   { skill: storageSkill, label: 'Data Sources' },
+  { skill: 'fhir4java-model-business-workflow', label: 'Logic' },
 ];
 
 const contextForSkill = (entrySkill?: string | null) =>
@@ -55,57 +61,23 @@ const greetingForVariant = (
   if (context === 'rule')
     return `What should a rule do for ${entity}? Describe the behavior in plain English and I'll help author it.`;
   if (context === 'reconcile') {
-    const label = reconcilePhases[(phase || 1) - 1]?.label || 'Model';
+    const label =
+      phase === 4
+        ? 'Workflow'
+        : reconcilePhases[(phase || 1) - 1]?.label || 'Model';
     return `I found the existing ${entity} asset. This session will update ${label}. What would you like to change?`;
   }
   return 'Hi! What is the new entity called, and what does it represent?';
-};
-
-const inferStorageBranch = (text: string) => {
-  const match = text.match(/\b(A1|A2|B1|B2)\b/i);
-  return match?.[1]?.toUpperCase() || null;
-};
-
-const storageArtifactsFromText = (
-  text: string,
-  entityName: string,
-): StorageArtifact[] => {
-  const baseName = entityName || 'DataAsset';
-  const blocks = [...text.matchAll(/```(sql|ya?ml|json)\s*\n([\s\S]*?)```/gi)];
-  return blocks.map((match, index) => {
-    const language = match[1].toLowerCase();
-    const content = match[2].trim();
-    const migrationVersion =
-      content.match(/\bV(\d+)__/i)?.[1] || String(index + 1);
-    const isProvider = /provider|application-dev|datasource/i.test(content);
-    const fileName =
-      language === 'sql'
-        ? `V${migrationVersion}__${baseName}_relational.sql`
-        : language === 'json'
-          ? `${baseName}-provider-block.json`
-          : isProvider
-            ? 'provider-block.yml'
-            : `${baseName}.yml`;
-    return { fileName, content };
-  });
 };
 
 const tokenBadges = (text: string, context: string) => {
   const lower = text.toLowerCase();
   const badges: string[] = [];
   if (context === 'storage') {
-    if (lower.includes('storage design recorded'))
-      badges.push('✓ Storage design saved');
-    if (/(a1).*(confirmed|no-op)|(confirmed|no-op).*a1/i.test(text))
-      badges.push('✓ Internal JSON (no setup needed)');
-    if (lower.includes('flyway migration'))
-      badges.push('⚙ Flyway migration generated');
-    if (lower.includes('mapping yaml')) badges.push('⚙ Mapping YAML generated');
-    if (lower.includes('provider block'))
-      badges.push('⚙ Provider config generated');
+    if (lower.includes('drafted')) badges.push('✓ Data source change drafted');
   } else if (context === 'rule') {
     if (/rule\s+['“].*saved|rule saved ✓/i.test(text))
-      badges.push('✓ Rule saved — active immediately');
+      badges.push('✓ Rule saved in the service change set');
     if (lower.includes('fhirpath-guard'))
       badges.push('⚙ Generating FHIRPath expression…');
     if (lower.includes('spel-guard'))
@@ -137,23 +109,6 @@ const completionChanges = (text: string) =>
     .filter((line) => /^[•*+-]\s+/.test(line))
     .map((line) => line.replace(/^[•*+-]\s+/, '').replace(/[`*]/g, ''));
 
-const downloadStorageArtifacts = async (
-  entityName: string,
-  artifacts: StorageArtifact[],
-) => {
-  if (!artifacts.length) return;
-  const zip = new JSZip();
-  artifacts.forEach((artifact) =>
-    zip.file(artifact.fileName, artifact.content),
-  );
-  const blob = await zip.generateAsync({ type: 'blob' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${entityName}-storage-artifacts.zip`;
-  link.click();
-  URL.revokeObjectURL(url);
-};
 const wait = (milliseconds: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
     const timeout = setTimeout(resolve, milliseconds);
@@ -172,7 +127,13 @@ const conversationMessages = (
 ): ChatMessage[] =>
   (session.conversation || []).flatMap((message) => {
     const content = message.content || message.message;
-    if (!content || isInternalToolMessage(content)) return [];
+    const role = message.role?.toLowerCase();
+    if (
+      !content ||
+      (role !== 'user' && role !== 'assistant') ||
+      isInternalToolMessage(content)
+    )
+      return [];
     return [
       {
         role:
@@ -185,7 +146,7 @@ const conversationMessages = (
   });
 
 const isInternalToolMessage = (content: string) =>
-  /(?:\[\s*\{\s*"id"\s*:\s*"call_[^"]+"\s*,\s*"name"\s*:|\{\s*"id"\s*:\s*"call_[^"]+"\s*,\s*"name"\s*:|\[call_[\w-]+\])/i.test(
+  /(?:\[\s*\{\s*"id"\s*:\s*"(?:call|tooluse)_[^"]+"\s*,\s*"name"\s*:|\{\s*"id"\s*:\s*"(?:call|tooluse)_[^"]+"\s*,\s*"name"\s*:|\[(?:call|tooluse)_[\w-]+\])/i.test(
     content,
   );
 
@@ -195,6 +156,7 @@ export default function ServiceOnboarding({
   onAddBusinessRules,
   onBackToAsset,
   onStartAnotherUpdate,
+  onOpenChangeSet,
   launch,
   startImmediately = false,
 }: {
@@ -203,6 +165,7 @@ export default function ServiceOnboarding({
   onAddBusinessRules: (resourceType: string) => void;
   onBackToAsset: (resourceType: string, section?: 'storage' | 'rules') => void;
   onStartAnotherUpdate: (resourceType: string) => void;
+  onOpenChangeSet: (id: string) => void;
   launch?: {
     entrySkill?: string;
     context?: 'new' | 'storage' | 'rule' | 'reconcile';
@@ -220,8 +183,10 @@ export default function ServiceOnboarding({
   const [composerHeight, setComposerHeight] = useState(112);
   const composerResizeOrigin = useRef({ pointerY: 0, height: 112 });
   const [phase, setPhase] = useState(1);
+  const [selectedStage, setSelectedStage] = useState<number | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [sending, setSending] = useState(false);
+  const [slowTurn, setSlowTurn] = useState(false);
   const [complete, setComplete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [abandoningSession, setAbandoningSession] =
@@ -234,14 +199,8 @@ export default function ServiceOnboarding({
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [badges, setBadges] = useState<string[]>([]);
-  const [storageArtifacts, setStorageArtifacts] = useState<StorageArtifact[]>(
-    [],
-  );
-  const [storageBranch, setStorageBranch] = useState<string | null>(null);
-  const [artifactsLost, setArtifactsLost] = useState(false);
   const [turnText, setTurnText] = useState('');
   const responseTimer = useRef<number | null>(null);
-  const storageTimeoutRetries = useRef(0);
   const sessionId = session?.sessionId;
   const entrySkill = session?.entrySkill || launch?.entrySkill || '';
   const storedContext = sessionId
@@ -389,16 +348,14 @@ export default function ServiceOnboarding({
         status: created.status,
         entityName: launch?.entityName,
         entrySkill: created.entrySkill || entrySkill,
+        serviceChangeSetId: created.serviceChangeSetId,
       });
       setShowSessionHistory(false);
       setMessages([]);
-      setPhase(variant === 'storage' ? 4 : launch?.phase || 1);
+      setPhase(variant === 'storage' ? 3 : launch?.phase || 1);
       setComplete(false);
       setSessionError(null);
       setBadges([]);
-      setStorageArtifacts([]);
-      setStorageBranch(null);
-      setArtifactsLost(false);
       setTurnText('');
       setMessages([
         {
@@ -454,19 +411,7 @@ export default function ServiceOnboarding({
             ],
       );
       setPhase(loaded.currentPhase || 1);
-      setComplete(loaded.status === 'COMPLETE');
-      const artifacts = getStorageArtifactsForSession(id) || [];
-      setStorageArtifacts(artifacts);
-      setArtifactsLost(
-        inferredContext === 'storage' &&
-          artifacts.length === 0 &&
-          /```(?:sql|ya?ml|json)/i.test(
-            history.map((turn) => turn.content).join('\n'),
-          ),
-      );
-      setStorageBranch(
-        inferStorageBranch(history.map((turn) => turn.content).join('\n')),
-      );
+      setComplete(loaded.status === 'COMPLETED');
       setBadges([]);
       setTurnText('');
       setSessionError(null);
@@ -492,36 +437,13 @@ export default function ServiceOnboarding({
     setDraft(localStorage.getItem(`service-onboarding-draft:${id}`) || '');
   };
 
-  const refreshSessionAfterTurn = async (
-    assistantText: string,
-    targetSessionId = sessionId,
-  ) => {
+  const refreshSessionAfterTurn = async (targetSessionId = sessionId) => {
     if (!targetSessionId) return;
     try {
       const refreshed = await getOnboardingSession(targetSessionId);
       setSession(refreshed);
-      setPhase(isStorage ? 4 : refreshed.currentPhase || 1);
-      const completionText =
-        /data asset is live|is ready|onboarding is complete|successfully onboarded/i.test(
-          assistantText,
-        );
-      if (isRuleAuthoring) setComplete(false);
-      else if (isStorage)
-        setComplete(
-          /storage configuration.*complete|storage design recorded/i.test(
-            assistantText,
-          ) || (refreshed.currentPhase || 0) >= 4,
-        );
-      else if (isReconcile)
-        setComplete(
-          /reconcile.*complete|updates applied|no changes needed|up to date/i.test(
-            assistantText,
-          ),
-        );
-      else
-        setComplete(
-          (refreshed.currentPhase || 0) >= phases.length && completionText,
-        );
+      setPhase(refreshed.currentPhase || 1);
+      setComplete(refreshed.status === 'COMPLETED');
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -534,6 +456,7 @@ export default function ServiceOnboarding({
   const streamTurn = async (message: string, targetSessionId = sessionId) => {
     if (!targetSessionId) return;
     setSending(true);
+    setSlowTurn(false);
     setSessionError(null);
     setError(null);
     let assistantText = '';
@@ -542,16 +465,7 @@ export default function ServiceOnboarding({
     const controller = new AbortController();
     responseTimer.current = window.setTimeout(
       () => {
-        if (isStorage) storageTimeoutRetries.current += 1;
-        setSessionError(
-          isStorage && storageTimeoutRetries.current > 2
-            ? 'Artifact generation is taking longer than expected. Retry, or try a simpler storage branch.'
-            : isStorage
-              ? 'Artifact generation is taking longer than expected. Retry the last message.'
-              : 'The AI is taking longer than expected. Retry the last message.',
-        );
-        setSending(false);
-        controller.abort();
+        setSlowTurn(true);
       },
       isStorage ? 120000 : 30000,
     );
@@ -562,30 +476,14 @@ export default function ServiceOnboarding({
         (event) => {
           if (event.type === 'ping') return;
           if (event.type === 'token') {
+            if (!event.data.replace(/\u200b/g, '').trim()) return;
             if (isInternalToolMessage(event.data)) return;
-            if (isStorage) storageTimeoutRetries.current = 0;
             assistantText = event.data;
             const detectedBadges = tokenBadges(event.data, context);
             if (detectedBadges.length)
               setBadges((current) => [
                 ...new Set([...current, ...detectedBadges]),
               ]);
-            if (isStorage) {
-              const branch = inferStorageBranch(event.data);
-              if (branch) setStorageBranch(branch);
-              const artifacts = storageArtifactsFromText(
-                event.data,
-                session?.entityName || launch?.entityName || 'DataAsset',
-              );
-              if (artifacts.length) {
-                setStorageArtifacts(artifacts);
-                rememberStorageArtifacts(
-                  targetSessionId,
-                  session?.entityName || launch?.entityName || 'DataAsset',
-                  artifacts,
-                );
-              }
-            }
             setTurnText(assistantText);
             setMessages((current) => {
               const lastMessage = current[current.length - 1];
@@ -597,13 +495,23 @@ export default function ServiceOnboarding({
                 ? [...current.slice(0, -1), assistantTurn]
                 : [...current, assistantTurn];
             });
+          } else if (
+            event.type === 'phase' ||
+            event.type === 'servicechangeset'
+          ) {
+            void getOnboardingSession(targetSessionId)
+              .then((updated) => {
+                setSession(updated);
+                setPhase(updated.currentPhase || 1);
+              })
+              .catch(() => undefined);
           } else if (event.type === 'done') {
             turnCompleted = true;
             setSending(false);
             if (responseTimer.current)
               window.clearTimeout(responseTimer.current);
             responseTimer.current = null;
-            void refreshSessionAfterTurn(assistantText, targetSessionId);
+            void refreshSessionAfterTurn(targetSessionId);
           } else if (event.type === 'error') {
             turnFailed = true;
             setSessionError(
@@ -629,6 +537,7 @@ export default function ServiceOnboarding({
       );
       setSending(false);
     } finally {
+      setSlowTurn(false);
       if (responseTimer.current) window.clearTimeout(responseTimer.current);
       responseTimer.current = null;
     }
@@ -750,8 +659,6 @@ export default function ServiceOnboarding({
       : phases.map((label, index) => ({ skill: '', label, phase: index + 1 }));
     const activePhase = isReconcile ? activeReconcilePhase : phase;
     const completionList = completionChanges(turnText);
-    const artifactDownloadAvailable =
-      isStorage && storageBranch !== 'A1' && storageArtifacts.length > 0;
     const visibleMessages = messages.length
       ? messages
       : [
@@ -768,7 +675,7 @@ export default function ServiceOnboarding({
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-800">
                 {isStorage
-                  ? `Phase 4${isReconcile ? ' · Reconcile' : ''}`
+                  ? `Stage 3${isReconcile ? ' · Reconcile' : ''}`
                   : isRuleAuthoring
                     ? 'AI-Assisted Authoring'
                     : isReconcile
@@ -834,18 +741,44 @@ export default function ServiceOnboarding({
           >
             {phaseItems.map(({ label }, index) => {
               const number = index + 1;
-              const completedPhase = number < activePhase;
+              const stage = session?.stages?.find(
+                (item) => item.stage === number,
+              );
+              const completedPhase = stage?.status === 'DONE';
               const active = number === activePhase;
               return (
-                <div key={label} className="flex flex-1 items-center gap-1.5">
+                <button
+                  type="button"
+                  key={label}
+                  disabled={
+                    !session?.serviceChangeSetId || (number !== 3 && number < 6)
+                  }
+                  onClick={() => {
+                    if (number === 3) setSelectedStage(3);
+                    else if (session?.serviceChangeSetId)
+                      onOpenChangeSet(session.serviceChangeSetId);
+                  }}
+                  className="flex flex-1 items-center gap-1.5 text-left disabled:cursor-default"
+                  title={[
+                    stage?.status,
+                    stage?.summary,
+                    ...(stage?.blockers || []),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                >
                   <span
                     className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${completedPhase ? 'bg-slate-200 text-slate-600' : active ? 'bg-cyan-800 text-white' : 'bg-slate-100 text-slate-500'}`}
                   >
                     {completedPhase
                       ? '✓'
-                      : active && isReconcile
-                        ? '↻'
-                        : number}
+                      : stage?.status === 'SKIPPED'
+                        ? '–'
+                        : stage?.status === 'STALE'
+                          ? '↻'
+                          : active && isReconcile
+                            ? '↻'
+                            : number}
                   </span>
                   <span
                     className={`text-xs ${active ? 'font-semibold text-slate-900' : 'text-slate-500'}`}
@@ -859,7 +792,7 @@ export default function ServiceOnboarding({
                       className="ml-auto h-px flex-1 bg-slate-200"
                     />
                   )}
-                </div>
+                </button>
               );
             })}
           </nav>
@@ -944,25 +877,35 @@ export default function ServiceOnboarding({
             </button>
           </div>
         )}
-        {isStorage && artifactDownloadAvailable && !complete && (
-          <div className="mb-3 flex justify-end">
-            <button
-              type="button"
-              onClick={() =>
-                void downloadStorageArtifacts(resourceType, storageArtifacts)
-              }
-              className="rounded border border-cyan-700 bg-cyan-50 px-3 py-2 text-sm font-semibold text-cyan-900 hover:bg-cyan-100"
-            >
-              ↓ Download artifacts ({storageArtifacts.length})
-            </button>
-          </div>
-        )}
-        {isStorage && artifactsLost && !storageArtifacts.length && (
-          <p className="mb-3 border-l-4 border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">
-            Artifacts from this session are no longer in browser memory. Re-run
-            the storage session to regenerate them.
+        {slowTurn && sending && (
+          <p role="status" className="mb-3 text-sm text-amber-800">
+            The AI is still working. Please wait for this turn to finish.
           </p>
         )}
+        {session?.serviceChangeSetId && (
+          <p className="mb-3 text-xs text-slate-600">
+            Draft in service change set · changes remain in the sandbox until
+            promotion.{' '}
+            <button
+              type="button"
+              className="font-semibold text-cyan-800 underline"
+              onClick={() => onOpenChangeSet(session.serviceChangeSetId!)}
+            >
+              Open change set
+            </button>
+          </p>
+        )}
+        {(isStorage || selectedStage === 3) &&
+          resourceType &&
+          session?.serviceChangeSetId && (
+            <section className="mb-4 border-y border-slate-200 py-3">
+              <h3 className="mb-3 font-semibold">Data Source</h3>
+              <DataSourcePanel
+                resourceType={resourceType}
+                changeSetId={session.serviceChangeSetId}
+              />
+            </section>
+          )}
         {complete ? (
           isStorage ? (
             <div className="border-l-4 border-emerald-600 bg-emerald-50 p-4">
@@ -971,23 +914,9 @@ export default function ServiceOnboarding({
                 complete.
               </h3>
               <p className="mt-1 text-sm text-emerald-800">
-                Design recorded in entity spec.
+                Changes are recorded in the service change set.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
-                {artifactDownloadAvailable && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void downloadStorageArtifacts(
-                        resourceType,
-                        storageArtifacts,
-                      )
-                    }
-                    className="rounded bg-emerald-800 px-3 py-2 text-sm font-semibold text-white"
-                  >
-                    ↓ Download artifacts
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1267,20 +1196,20 @@ export default function ServiceOnboarding({
                     {item.entityName || 'Untitled'}
                   </h3>
                   <span className="shrink-0 text-xs text-slate-500">
-                    {item.currentPhase || 1}/4
+                    {item.currentPhase || 1}/8
                   </span>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
                   <span
                     className={
-                      item.status === 'COMPLETE'
+                      item.status === 'COMPLETED'
                         ? 'font-medium text-emerald-700'
                         : item.status === 'ABANDONED'
                           ? 'text-slate-500'
                           : 'font-medium text-amber-700'
                     }
                   >
-                    {item.status === 'COMPLETE'
+                    {item.status === 'COMPLETED'
                       ? '✓ Complete'
                       : item.status === 'ABANDONED'
                         ? 'Abandoned'
@@ -1293,7 +1222,7 @@ export default function ServiceOnboarding({
                   </time>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 pt-2 text-sm">
-                  {item.status === 'COMPLETE' ? (
+                  {item.status === 'COMPLETED' ? (
                     <button
                       type="button"
                       onClick={() => onViewAsset(item.entityName || '')}
@@ -1349,9 +1278,9 @@ export default function ServiceOnboarding({
                     <td className="px-3 py-3 font-medium">
                       {item.entityName || 'Untitled'}
                     </td>
-                    <td className="px-3 py-3">{item.currentPhase || 1}/4</td>
+                    <td className="px-3 py-3">{item.currentPhase || 1}/8</td>
                     <td className="px-3 py-3">
-                      {item.status === 'COMPLETE'
+                      {item.status === 'COMPLETED'
                         ? '✓ Complete'
                         : item.status === 'ABANDONED'
                           ? 'Abandoned'
@@ -1364,7 +1293,7 @@ export default function ServiceOnboarding({
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex gap-3">
-                        {item.status === 'COMPLETE' ? (
+                        {item.status === 'COMPLETED' ? (
                           <button
                             type="button"
                             onClick={() => onViewAsset(item.entityName || '')}

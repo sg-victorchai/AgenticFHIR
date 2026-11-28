@@ -49,11 +49,13 @@ const slug = (value: string) =>
 
 function RuleEditor({
   resourceType,
+  changeSetId,
   rule,
   onClose,
   onSaved,
 }: {
   resourceType: string;
+  changeSetId?: string;
   rule?: AssetBusinessRule;
   onClose: () => void;
   onSaved: () => void;
@@ -163,8 +165,14 @@ function RuleEditor({
       properties: properties(),
     };
     try {
-      if (rule) await replaceBusinessRule(payload);
-      else await createBusinessRule(payload);
+      if (rule)
+        await (changeSetId
+          ? replaceBusinessRule(payload, changeSetId)
+          : replaceBusinessRule(payload));
+      else
+        await (changeSetId
+          ? createBusinessRule(payload, changeSetId)
+          : createBusinessRule(payload));
       onSaved();
       onClose();
     } catch (failure) {
@@ -597,19 +605,21 @@ function RuleEditor({
 
 export default function BusinessRuleManager({
   resourceType,
+  changeSetId,
   rules,
   onChanged,
   canManage = true,
   openAddForm = false,
 }: {
   resourceType: string;
+  changeSetId?: string;
   rules: AssetBusinessRule[];
   onChanged: () => void;
   canManage?: boolean;
   openAddForm?: boolean;
 }) {
   const [editing, setEditing] = useState<AssetBusinessRule | null | false>(
-    openAddForm ? null : false,
+    openAddForm && canManage ? null : false,
   );
   const [busyRule, setBusyRule] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -619,18 +629,21 @@ export default function BusinessRuleManager({
     setBusyRule(rule.ruleId);
     setError(null);
     try {
-      await replaceBusinessRule({
-        ruleId: rule.ruleId,
-        targetResourceType: rule.targetResourceType,
-        triggerOperation: rule.triggerOperation.toLowerCase(),
-        phase: rule.phase.toLowerCase(),
-        mode: rule.mode.toLowerCase(),
-        priority: rule.priority,
-        pluginId: rule.pluginId,
-        properties: rule.properties,
-        enabled: !rule.enabled,
-        description: rule.description || '',
-      });
+      await replaceBusinessRule(
+        {
+          ruleId: rule.ruleId,
+          targetResourceType: rule.targetResourceType,
+          triggerOperation: rule.triggerOperation.toLowerCase(),
+          phase: rule.phase.toLowerCase(),
+          mode: rule.mode.toLowerCase(),
+          priority: rule.priority,
+          pluginId: rule.pluginId,
+          properties: rule.properties,
+          enabled: !rule.enabled,
+          description: rule.description || '',
+        },
+        changeSetId,
+      );
       onChanged();
     } catch (failure) {
       setError(
@@ -646,7 +659,7 @@ export default function BusinessRuleManager({
     setBusyRule(rule.ruleId);
     setError(null);
     try {
-      await deleteBusinessRule(resourceType, rule.ruleId);
+      await deleteBusinessRule(resourceType, rule.ruleId, changeSetId);
       onChanged();
     } catch (failure) {
       setError(
@@ -818,6 +831,7 @@ export default function BusinessRuleManager({
       {editing !== false && (
         <RuleEditor
           resourceType={resourceType}
+          changeSetId={changeSetId}
           rule={editing || undefined}
           onClose={() => setEditing(false)}
           onSaved={onChanged}

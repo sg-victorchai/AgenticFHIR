@@ -14,6 +14,11 @@ const Header: React.FC = () => {
   );
   const canUseAgentBuilder =
     isAuthenticated && hasRealmRole(token, 'agentbuilder');
+  const canUseDataAssets =
+    isAuthenticated &&
+    ['agentbuilder', 'tenant-admin', 'admin'].some((role) =>
+      hasRealmRole(token, role),
+    );
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
@@ -53,13 +58,13 @@ const Header: React.FC = () => {
                   Home
                 </Link>
               </li>
-              {canUseAgentBuilder && (
+              {canUseDataAssets && (
                 <li>
                   <Link
                     to="/data-assets"
                     className="hover:text-blue-200 transition-colors"
                   >
-                    Data Foundry Service
+                    Service Marketplace
                   </Link>
                 </li>
               )}
@@ -171,13 +176,13 @@ const Header: React.FC = () => {
                     >
                       Home
                     </Link>
-                    {canUseAgentBuilder && (
+                    {canUseDataAssets && (
                       <Link
                         to="/data-assets"
                         onClick={() => setMenuOpen(false)}
                         className="px-4 py-2 text-white hover:bg-blue-800 transition-colors"
                       >
-                        Data Foundry Service
+                        Service Marketplace
                       </Link>
                     )}
                     {canUseAgentBuilder && (

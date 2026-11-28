@@ -1,0 +1,175 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import SandboxTestsPanel from './SandboxTestsPanel';
+import {
+  createSandboxTest,
+  getSandboxRun,
+  listSandboxTests,
+  runSandboxTests,
+} from '../../services/serviceChangeSetService';
+
+vi.mock('../../services/serviceChangeSetService', () => ({
+  listSandboxSeeds: vi.fn().mockResolvedValue([]),
+  listSandboxTests: vi.fn().mockResolvedValue([]),
+  listSandboxCaptures: vi.fn().mockResolvedValue([]),
+  getSandboxRun: vi.fn().mockResolvedValue({}),
+  seedSandbox: vi.fn().mockResolvedValue({}),
+  createSandboxTest: vi.fn().mockResolvedValue({}),
+  runSandboxTests: vi
+    .fn()
+    .mockResolvedValue({ results: [], passed: 0, failed: 0, errors: 0 }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('sandbox testing', () => {
+  it('shows purpose, input, expectations and actual run output', async () => {
+    const savedTests = [
+      {
+        testId: 'receipt',
+        description: 'Reject excessive receipts',
+        request: {
+          method: 'POST',
+          path: '/fhir/r5/Receipt',
+          body: { quantity: 50 },
+        },
+        expect: { status: 422 },
+        lastResult: 'FAILED',
+        lastDetail: { failures: ['status 201, expected 422'] },
+      },
+    ];
+    vi.mocked(listSandboxTests)
+      .mockResolvedValueOnce(savedTests)
+      .mockResolvedValueOnce(savedTests);
+    vi.mocked(runSandboxTests).mockResolvedValueOnce({
+      passed: 0,
+      failed: 1,
+      errors: 0,
+      results: [
+        {
+          testId: 'receipt',
+          result: 'FAILED',
+          status: 201,
+          runId: 'run-1',
+          failures: ['status 201, expected 422'],
+        },
+      ],
+    });
+    render(<SandboxTestsPanel changeSetId="draft-1" canEdit />);
+    const summary = await screen.findByText('receipt', { selector: 'strong' });
+    expect(screen.getByText('Reject excessive receipts')).not.toBeVisible();
+    fireEvent.click(summary);
+    expect(screen.getByText('Reject excessive receipts')).toBeVisible();
+    expect(screen.getByText('Input', { selector: 'dt' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Expected output', { selector: 'dt' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Actual output')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load test data' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Run tests' }));
+    expect(await screen.findByText(/"status": 201/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'View run details' }),
+    ).toBeInTheDocument();
+    vi.mocked(getSandboxRun).mockResolvedValueOnce({
+      status: 201,
+      steps: ['processed'],
+    });
+    const viewRun = screen.getByRole('button', { name: 'View run details' });
+    viewRun.focus();
+    fireEvent.click(viewRun);
+    const dialog = await screen.findByRole('dialog', { name: 'Run details' });
+    expect(dialog).toHaveTextContent('processed');
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(screen.getByText('Full run JSON')).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Run details' })).toBeNull();
+    expect(viewRun).toHaveFocus();
+    expect(screen.getByText(/recorded instead of sent/)).toBeInTheDocument();
+  });
+  it('saves response-field and capture expectations', async () => {
+    render(<SandboxTestsPanel changeSetId="draft-1" canEdit />);
+    fireEvent.change(screen.getByLabelText('Test ID'), {
+      target: { value: 'receipt-capture' },
+    });
+    fireEvent.change(screen.getByLabelText('Request path'), {
+      target: { value: '/fhir/r5/PurchaseOrderReceipt' },
+    });
+    fireEvent.change(
+      screen.getByLabelText('Expected response fields (JSON object)'),
+      { target: { value: '{"status":"completed"}' } },
+    );
+    fireEvent.change(screen.getByLabelText('Expected captures (JSON array)'), {
+      target: { value: '[{"channel":"rest-hook","outcome":"CAPTURED"}]' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add test' }));
+    await waitFor(() =>
+      expect(createSandboxTest).toHaveBeenCalledWith(
+        'draft-1',
+        expect.objectContaining({
+          expect: {
+            status: 201,
+            fields: { status: 'completed' },
+            captures: [{ channel: 'rest-hook', outcome: 'CAPTURED' }],
+          },
+        }),
+      ),
+    );
+  });
+
+  it('rejects capture expectations without a channel', async () => {
+    render(<SandboxTestsPanel changeSetId="draft-1" canEdit />);
+    fireEvent.change(screen.getByLabelText('Test ID'), {
+      target: { value: 'invalid' },
+    });
+    fireEvent.change(screen.getByLabelText('Expected captures (JSON array)'), {
+      target: { value: '[{}]' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add test' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('channel');
+    expect(createSandboxTest).not.toHaveBeenCalled();
+  });
+  it('saves an invalid receipt test with its expected error', async () => {
+    render(<SandboxTestsPanel changeSetId="draft-1" canEdit />);
+    fireEvent.change(screen.getByLabelText('Test ID'), {
+      target: { value: 'receipt-missing-order' },
+    });
+    fireEvent.change(screen.getByLabelText('Request path'), {
+      target: { value: '/fhir/r5/PurchaseOrderReceipt' },
+    });
+    fireEvent.change(screen.getByLabelText('Expected status'), {
+      target: { value: '422' },
+    });
+    fireEvent.change(screen.getByLabelText('Request body (JSON)'), {
+      target: { value: '{"resourceType":"PurchaseOrderReceipt"}' },
+    });
+    fireEvent.change(
+      screen.getByLabelText('Expected diagnostic text (optional)'),
+      { target: { value: 'order' } },
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add test' }));
+    await waitFor(() =>
+      expect(createSandboxTest).toHaveBeenCalledWith('draft-1', {
+        testId: 'receipt-missing-order',
+        request: {
+          method: 'POST',
+          path: '/fhir/r5/PurchaseOrderReceipt',
+          body: { resourceType: 'PurchaseOrderReceipt' },
+        },
+        expect: { status: 422, diagnosticsContains: 'order' },
+      }),
+    );
+  });
+});

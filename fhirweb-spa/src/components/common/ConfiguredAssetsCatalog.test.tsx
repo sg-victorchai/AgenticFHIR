@@ -24,12 +24,29 @@ import {
 } from '../../services/configuredAssetsService';
 import { getOidcUser, hasRealmRole } from '../../services/auth/oidc';
 
+vi.mock('./ServiceChangeSetWorkspace', () => ({
+  default: ({ onSelect }: { onSelect: (id: string) => void }) => (
+    <button type="button" onClick={() => onSelect('draft-set-1')}>
+      Select onboarding set
+    </button>
+  ),
+}));
+
 vi.mock('../../services/configuredAssetsService', () => ({
   abandonOnboardingSession: vi.fn(),
   listConfiguredAssets: vi.fn(),
   getConfiguredAsset: vi.fn(),
   getAssetBusinessRules: vi.fn(),
   getConfiguredAssetWorkflow: vi.fn(),
+  getDataSource: vi.fn().mockResolvedValue({
+    kind: 'INTERNAL',
+    scope: 'INTERNAL',
+    status: 'LIVE',
+    schema: { name: 'fhir' },
+  }),
+  listDataSources: vi.fn().mockResolvedValue([]),
+  saveDataSource: vi.fn(),
+  testDataSource: vi.fn(),
   assignConfiguredAssetWorkflow: vi.fn(),
   removeConfiguredAssetWorkflow: vi.fn(),
   listWorkflowDefinitions: vi.fn(),
@@ -420,8 +437,12 @@ describe('configured assets catalog', () => {
     vi.mocked(hasRealmRole).mockReturnValue(false);
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    expect(screen.queryByRole('button', { name: '+ New Asset' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'My Sessions' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Start New Setup' }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'View Existing Setups' }),
+    ).toBeNull();
     fireEvent.click(
       screen.getByRole('button', { name: 'View Encounter configuration' }),
     );
@@ -438,15 +459,91 @@ describe('configured assets catalog', () => {
     );
     render(<ConfiguredAssetsCatalog />);
     expect(
-      await screen.findByRole('button', { name: '+ New Asset' }),
+      await screen.findByRole('button', { name: 'Start New Setup' }),
     ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'My Sessions' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Manage Onboarding Sets' }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim())
+        .filter((label) =>
+          [
+            'View Existing Setups',
+            'Start New Setup',
+            'Manage Onboarding Sets',
+          ].includes(label || ''),
+        ),
+    ).toEqual([
+      'View Existing Setups',
+      'Start New Setup',
+      'Manage Onboarding Sets',
+    ]);
+  });
+
+  it('shows only sandbox draft resources from the selected onboarding set', async () => {
+    const draftPurchaseOrder = {
+      ...encounter,
+      resourceType: 'PurchaseOrder',
+      status: 'DRAFT' as const,
+      serviceChangeSetId: 'draft-set-1',
+      authoringSource: 'portal',
+      businessRuleCount: 0,
+      workflowName: null,
+    };
+    const draftReceipt = {
+      ...draftPurchaseOrder,
+      resourceType: 'PurchaseOrderReceipt',
+    };
+    vi.mocked(listConfiguredAssets).mockImplementation((changeSetId) =>
+      Promise.resolve(
+        changeSetId ? [draftPurchaseOrder, draftReceipt] : [encounter],
+      ),
+    );
+    render(<ConfiguredAssetsCatalog />);
+    await screen.findByRole('button', { name: 'View Encounter configuration' });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Manage Onboarding Sets' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Select onboarding set' }),
+    );
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Draft resources in this onboarding set',
+      }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole('button', {
+        name: 'View PurchaseOrder configuration',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: 'View PurchaseOrderReceipt configuration',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'View Encounter configuration' }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'New draft asset' }),
+    ).toBeNull();
+    expect(screen.getByText('2 draft resources')).toBeTruthy();
+    expect(listConfiguredAssets).toHaveBeenLastCalledWith('draft-set-1');
   });
 
   it('returns from session history to the asset list using the prominent back action', async () => {
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    );
     const backButton = await screen.findByRole('button', {
       name: 'Back to Asset List',
     });
@@ -471,11 +568,13 @@ describe('configured assets catalog', () => {
     ]);
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    );
 
     const card = await screen.findByRole('article');
     expect(card.textContent).toContain('ClaimRequest');
-    expect(card.textContent).toContain('1/4');
+    expect(card.textContent).toContain('1/8');
     expect(card.textContent).toContain('In progress');
     expect(within(card).getByRole('button', { name: 'Resume' })).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Abandon' })).toBeTruthy();
@@ -498,7 +597,9 @@ describe('configured assets catalog', () => {
     });
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    );
 
     expect((await screen.findAllByText('BusinessApplication')).length).toBe(2);
     expect(screen.queryByText('Untitled')).toBeNull();
@@ -509,7 +610,9 @@ describe('configured assets catalog', () => {
 
   it('creates a new asset session only after the first message is submitted', async () => {
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(await screen.findByRole('button', { name: '+ New Asset' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
     expect(
       await screen.findByRole('heading', { name: 'AI-assisted Setup' }),
     ).toBeTruthy();
@@ -564,13 +667,23 @@ describe('configured assets catalog', () => {
         });
         onEvent({
           type: 'token',
+          data: '[{"id":"tooluse_123","name":"list_resource_types","input":{}}]',
+        });
+        onEvent({
+          type: 'token',
+          data: '[tooluse_123] Internal result',
+        });
+        onEvent({
+          type: 'token',
           data: '## Phase 1: Model\n\n- **Entity:** BusinessApplication\n- **Status:** Ready',
         });
         onEvent({ type: 'done', data: '' });
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(await screen.findByRole('button', { name: '+ New Asset' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       {
@@ -585,6 +698,7 @@ describe('configured assets catalog', () => {
     expect(screen.getByText('Entity:')).toBeTruthy();
     expect(screen.getByText('Status:')).toBeTruthy();
     expect(screen.queryByText(/call_123|AbacPolicy, AdverseEvent/)).toBeNull();
+    expect(screen.queryByText(/tooluse_123|Internal result/)).toBeNull();
   });
 
   it('requires typed session-name confirmation before abandoning a session', async () => {
@@ -598,7 +712,9 @@ describe('configured assets catalog', () => {
     ]);
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    );
     fireEvent.click(
       (await screen.findAllByRole('button', { name: 'Abandon' }))[0],
     );
@@ -625,7 +741,7 @@ describe('configured assets catalog', () => {
     );
   });
 
-  it('verifies a workflow definition and assigns it from an unassigned asset', async () => {
+  it('requires a change set before assigning a workflow', async () => {
     vi.mocked(hasRealmRole).mockImplementation(
       (_token, role) => role === 'agentbuilder',
     );
@@ -664,15 +780,15 @@ describe('configured assets catalog', () => {
       await within(dialog).findByText(/Verified identifier: patient-visit/),
     ).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await vi.waitFor(() =>
-      expect(assignConfiguredAssetWorkflow).toHaveBeenCalledWith(
-        'Patient',
-        'patient-visit',
+    expect(
+      await within(dialog).findByText(
+        'Choose an onboarding set before assigning a workflow.',
       ),
-    );
+    ).toBeTruthy();
+    expect(assignConfiguredAssetWorkflow).not.toHaveBeenCalled();
   });
 
-  it('opens the add-rule form directly from the asset detail section', async () => {
+  it('requires a change set before opening the add-rule form', async () => {
     render(<ConfiguredAssetsCatalog />);
     fireEvent.click(
       await screen.findByRole('button', {
@@ -682,8 +798,11 @@ describe('configured assets catalog', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Add Rule$/ }));
 
     expect(
-      await screen.findByRole('form', { name: 'Add business rule' }),
+      await screen.findByText(/Choose an editable onboarding set/),
     ).toBeTruthy();
+    expect(
+      screen.queryByRole('form', { name: 'Add business rule' }),
+    ).toBeNull();
   });
 
   it('opens workflow AI authoring directly from asset detail', async () => {
@@ -908,7 +1027,8 @@ describe('configured assets catalog', () => {
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows[1].textContent).toContain('workflow-bootstrap');
     expect(rows[2].textContent).toContain('workflow-instantiator');
-    expect(screen.getByRole('button', { name: /Add Rule/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Add Rule/ })).toBeNull();
+    expect(screen.getByText(/Choose an editable onboarding set/)).toBeTruthy();
     fireEvent.click(
       screen.getByRole('button', { name: 'Back to Asset Detail' }),
     );

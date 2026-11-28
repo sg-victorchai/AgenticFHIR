@@ -4,41 +4,36 @@ import {
   deleteEventTrigger,
   EventTrigger,
   listEventTriggers,
+  listTriggerPersonas,
+  listSubscriptionTopics,
   replaceEventTrigger,
+  saveSubscriptionTopic,
+  SubscriptionTopicSummary,
+  type TriggerPersona,
+  validateSubscriptionTopic,
 } from '../../services/configuredAssetsService';
 
-const topics = [
-  [
-    'observation-vital-out-of-range',
-    'Observation created or updated with interpretation',
-  ],
-  ['condition-recorded', 'Condition created'],
-  ['encounter-arrived', 'Encounter created or status changed'],
-  ['medication-administered', 'MedicationAdministration created'],
-  ['document-ready', 'DocumentReference created'],
-  ['careplan-enrollment', 'CarePlan enrollment created'],
-  ['careplan-healthplan', 'CarePlan health plan changed'],
-  ['patient-demographic-change', 'Patient updated'],
+const suppressionOptions = [
+  ['PT0S', 'No suppression'],
+  ['PT1M', '1 minute'],
+  ['PT5M', '5 minutes'],
+  ['PT15M', '15 minutes'],
+  ['PT30M', '30 minutes'],
+  ['PT1H', '1 hour'],
+  ['PT6H', '6 hours'],
+  ['PT12H', '12 hours'],
+  ['P1D', '1 day'],
 ] as const;
 
 const blank = (resourceType: string): EventTrigger => ({
   triggerId: '',
-  topicRef:
-    resourceType === 'Encounter'
-      ? 'encounter-arrived'
-      : resourceType === 'Patient'
-        ? 'patient-demographic-change'
-        : resourceType === 'Condition'
-          ? 'condition-recorded'
-          : resourceType === 'Observation'
-            ? 'observation-vital-out-of-range'
-            : topics[0][0],
+  topicRef: '',
   resourceType,
   scopeExtractor: 'subject.reference',
   suppressionWindow: 'PT0S',
   consolidate: 'last',
   actionType: 'persona-mission',
-  actionConfig: { personaId: '', goalTemplate: '' },
+  actionConfig: { personaRef: '', goalTemplate: '' },
   enabled: true,
 });
 
@@ -47,14 +42,27 @@ const actionText = (trigger: EventTrigger, key: string) =>
 
 export default function EventTriggerManager({
   resourceType,
+  changeSetId,
   onChanged,
   canManage = true,
 }: {
   resourceType: string;
+  changeSetId?: string;
   onChanged: () => void;
   canManage?: boolean;
 }) {
   const [triggers, setTriggers] = useState<EventTrigger[]>([]);
+  const [topics, setTopics] = useState<SubscriptionTopicSummary[]>([]);
+  const [topicError, setTopicError] = useState<string | null>(null);
+  const [creatingTopic, setCreatingTopic] = useState(false);
+  const [topicId, setTopicId] = useState('');
+  const [topicTitle, setTopicTitle] = useState('');
+  const [topicDescription, setTopicDescription] = useState('');
+  const [topicCondition, setTopicCondition] = useState('');
+  const [topicInteractions, setTopicInteractions] = useState<string[]>([
+    'create',
+  ]);
+  const [topicRevision, setTopicRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<EventTrigger | null | false>(false);
@@ -63,12 +71,42 @@ export default function EventTriggerManager({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const isCustomTopic = !topics.some(([id]) => id === form.topicRef);
+  const [personas, setPersonas] = useState<TriggerPersona[]>([]);
+  const [personaLoading, setPersonaLoading] = useState(false);
+  const [personaError, setPersonaError] = useState<string | null>(null);
+  const [personaAttempt, setPersonaAttempt] = useState(0);
+
+  useEffect(() => {
+    if (editing === false || form.actionType !== 'persona-mission') return;
+    let active = true;
+    setPersonaLoading(true);
+    setPersonaError(null);
+    void listTriggerPersonas()
+      .then((items) => {
+        if (active) setPersonas(items);
+      })
+      .catch((failure: unknown) => {
+        if (active) {
+          setPersonas([]);
+          setPersonaError(
+            failure instanceof Error
+              ? failure.message
+              : 'Unable to load personas.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setPersonaLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [editing, form.actionType, personaAttempt]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void listEventTriggers()
+    void listEventTriggers(changeSetId)
       .then(
         (items) => {
           if (active) {
@@ -93,7 +131,79 @@ export default function EventTriggerManager({
     return () => {
       active = false;
     };
-  }, [resourceType, attempt]);
+  }, [resourceType, attempt, changeSetId]);
+
+  useEffect(() => {
+    let active = true;
+    setTopicError(null);
+    void listSubscriptionTopics(changeSetId).then(
+      (items) => {
+        if (active) setTopics(items);
+      },
+      (failure: unknown) => {
+        if (active) {
+          setTopics([]);
+          setTopicError(
+            failure instanceof Error
+              ? failure.message
+              : 'Unable to load topics.',
+          );
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [changeSetId, topicRevision]);
+
+  const saveTopic = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!changeSetId) return;
+    setBusy(true);
+    setTopicError(null);
+    const content = {
+      resourceType: 'SubscriptionTopic',
+      id: topicId.trim(),
+      url: `http://fhir4java.org/SubscriptionTopic/${topicId.trim()}`,
+      title: topicTitle.trim(),
+      status: 'active',
+      ...(topicDescription.trim()
+        ? { description: topicDescription.trim() }
+        : {}),
+      resourceTrigger: [
+        {
+          resource: resourceType,
+          supportedInteraction: topicInteractions,
+          ...(topicCondition.trim()
+            ? { fhirPathCriteria: topicCondition.trim() }
+            : {}),
+        },
+      ],
+    };
+    try {
+      const validation = await validateSubscriptionTopic(content, changeSetId);
+      if (!validation.valid) {
+        setTopicError(
+          validation.problems
+            .map((problem) =>
+              [problem.path, problem.message].filter(Boolean).join(': '),
+            )
+            .join('\n'),
+        );
+        return;
+      }
+      await saveSubscriptionTopic(topicId.trim(), content, changeSetId);
+      setCreatingTopic(false);
+      setTopicRevision((value) => value + 1);
+      onChanged();
+    } catch (failure) {
+      setTopicError(
+        failure instanceof Error ? failure.message : 'Unable to save topic.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const openEditor = (trigger?: EventTrigger) => {
     const next = trigger
@@ -113,6 +223,13 @@ export default function EventTriggerManager({
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (
+      form.actionType === 'persona-mission' &&
+      (personaLoading || personaError || !actionText(form, 'personaRef').trim())
+    ) {
+      setError('Select an available persona before saving the trigger.');
+      return;
+    }
     setBusy(true);
     setError(null);
     let actionConfig = form.actionConfig;
@@ -142,8 +259,14 @@ export default function EventTriggerManager({
     }
     try {
       const payload = { ...form, actionConfig };
-      if (editing) await replaceEventTrigger(payload);
-      else await createEventTrigger(payload);
+      if (editing)
+        await (changeSetId
+          ? replaceEventTrigger(payload, changeSetId)
+          : replaceEventTrigger(payload));
+      else
+        await (changeSetId
+          ? createEventTrigger(payload, changeSetId)
+          : createEventTrigger(payload));
       setEditing(false);
       setAttempt((value) => value + 1);
       onChanged();
@@ -163,7 +286,7 @@ export default function EventTriggerManager({
     setBusy(true);
     setError(null);
     try {
-      await deleteEventTrigger(trigger.triggerId);
+      await deleteEventTrigger(trigger.triggerId, changeSetId);
       setAttempt((value) => value + 1);
       onChanged();
     } catch (failure) {
@@ -181,7 +304,10 @@ export default function EventTriggerManager({
     setBusy(true);
     setError(null);
     try {
-      await replaceEventTrigger({ ...trigger, enabled: !trigger.enabled });
+      await replaceEventTrigger(
+        { ...trigger, enabled: !trigger.enabled },
+        changeSetId,
+      );
       setAttempt((value) => value + 1);
       onChanged();
     } catch (failure) {
@@ -202,15 +328,124 @@ export default function EventTriggerManager({
           Event Triggers · {resourceType}
         </h3>
         {canManage && (
-          <button
-            type="button"
-            onClick={() => openEditor()}
-            className="rounded bg-cyan-800 px-3 py-2 text-sm font-semibold text-white"
-          >
-            + Add Trigger
-          </button>
+          <div className="flex gap-2">
+            {changeSetId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingTopic(true);
+                  setTopicError(null);
+                }}
+                className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-900"
+              >
+                + New Topic
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openEditor()}
+              className="rounded bg-cyan-800 px-3 py-2 text-sm font-semibold text-white"
+            >
+              + Add Trigger
+            </button>
+          </div>
         )}
       </div>
+      {creatingTopic && (
+        <form
+          onSubmit={saveTopic}
+          aria-label="New event topic"
+          className="mb-4 space-y-3 border border-slate-200 bg-white p-4"
+        >
+          <h4 className="font-semibold">New event topic</h4>
+          <p className="text-sm text-slate-600">
+            This topic applies to all tenants and requires admin review before
+            it is live.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-sm">
+              Topic ID
+              <input
+                required
+                pattern="(?:[A-Za-z0-9.]|-){1,64}"
+                value={topicId}
+                onChange={(event) => setTopicId(event.target.value)}
+                className="mt-1 block w-full rounded border border-slate-300 p-2"
+              />
+            </label>
+            <label className="text-sm">
+              Title
+              <input
+                required
+                value={topicTitle}
+                onChange={(event) => setTopicTitle(event.target.value)}
+                className="mt-1 block w-full rounded border border-slate-300 p-2"
+              />
+            </label>
+          </div>
+          <label className="block text-sm">
+            Description
+            <input
+              value={topicDescription}
+              onChange={(event) => setTopicDescription(event.target.value)}
+              className="mt-1 block w-full rounded border border-slate-300 p-2"
+            />
+          </label>
+          <fieldset>
+            <legend className="text-sm">Interactions on {resourceType}</legend>
+            <div className="mt-1 flex gap-4">
+              {['create', 'update', 'delete'].map((interaction) => (
+                <label key={interaction} className="text-sm">
+                  <input
+                    type="checkbox"
+                    checked={topicInteractions.includes(interaction)}
+                    onChange={(event) =>
+                      setTopicInteractions((current) =>
+                        event.target.checked
+                          ? [...current, interaction]
+                          : current.filter((value) => value !== interaction),
+                      )
+                    }
+                  />{' '}
+                  {interaction}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label className="block text-sm">
+            Condition (FHIRPath, optional)
+            <input
+              value={topicCondition}
+              onChange={(event) => setTopicCondition(event.target.value)}
+              className="mt-1 block w-full rounded border border-slate-300 p-2 font-mono"
+            />
+          </label>
+          {topicError && (
+            <p
+              role="alert"
+              className="whitespace-pre-wrap text-sm text-rose-700"
+            >
+              {topicError}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setCreatingTopic(false)}
+              className="rounded border border-slate-300 px-3 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy || !topicInteractions.length}
+              className="rounded bg-cyan-800 px-3 py-2 text-sm text-white disabled:opacity-50"
+            >
+              Save topic draft
+            </button>
+          </div>
+        </form>
+      )}
       {loadError && (
         <div
           role="alert"
@@ -266,7 +501,10 @@ export default function EventTriggerManager({
                       </p>
                       <p className="text-xs text-slate-500">
                         {trigger.triggerId} · suppression{' '}
-                        {trigger.suppressionWindow || 'PT0S'}
+                        {suppressionOptions.find(
+                          ([code]) =>
+                            code === (trigger.suppressionWindow || 'PT0S'),
+                        )?.[1] || trigger.suppressionWindow}
                       </p>
                     </td>
                     <td className="px-3 py-3">{trigger.actionType}</td>
@@ -348,40 +586,61 @@ export default function EventTriggerManager({
               <label className="text-sm font-medium">
                 Topic
                 <select
-                  value={isCustomTopic ? '__custom__' : form.topicRef}
+                  required
+                  value={form.topicRef}
                   onChange={(event) =>
                     setForm({
                       ...form,
-                      topicRef:
-                        event.target.value === '__custom__'
-                          ? ''
-                          : event.target.value,
+                      topicRef: event.target.value,
                     })
                   }
                   className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
                 >
-                  {topics.map(([id, description]) => (
-                    <option key={id} value={id}>
-                      {id} · {description}
-                    </option>
-                  ))}
-                  <option value="__custom__">Custom tenant topic…</option>
+                  <option value="">Select a topic</option>
+                  {form.topicRef &&
+                    !topics.some((topic) => topic.id === form.topicRef) && (
+                      <option value={form.topicRef}>{form.topicRef}</option>
+                    )}
+                  {topics
+                    .filter(
+                      (topic) =>
+                        topic.status === 'active' &&
+                        topic.changeStatus !== 'DELETED',
+                    )
+                    .sort(
+                      (first, second) =>
+                        Number(
+                          Boolean(
+                            second.resourceTrigger?.some(
+                              (trigger) => trigger.resource === resourceType,
+                            ),
+                          ),
+                        ) -
+                        Number(
+                          Boolean(
+                            first.resourceTrigger?.some(
+                              (trigger) => trigger.resource === resourceType,
+                            ),
+                          ),
+                        ),
+                    )
+                    .map((topic) => (
+                      <option key={topic.id} value={topic.id}>
+                        {topic.title || topic.id}
+                        {topic.changeStatus === 'NEW' ? ' · Draft' : ''}
+                        {topic.description ? ` · ${topic.description}` : ''}
+                      </option>
+                    ))}
                 </select>
+                {topicError && (
+                  <span
+                    role="alert"
+                    className="mt-1 block text-xs text-rose-700"
+                  >
+                    {topicError}
+                  </span>
+                )}
               </label>
-              {isCustomTopic && (
-                <label className="text-sm font-medium">
-                  Custom topic ID
-                  <input
-                    required
-                    value={form.topicRef}
-                    onChange={(event) =>
-                      setForm({ ...form, topicRef: event.target.value })
-                    }
-                    placeholder="tenant-topic-id"
-                    className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
-                  />
-                </label>
-              )}
               <label className="text-sm font-medium">
                 Resource type
                 <input
@@ -398,6 +657,17 @@ export default function EventTriggerManager({
                     setForm({ ...form, scopeExtractor: event.target.value })
                   }
                   placeholder="subject.reference"
+                  className="mt-1 block w-full rounded border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
+              </label>
+              <label className="text-sm font-medium">
+                Trigger condition (FHIRPath, optional)
+                <input
+                  value={form.condition || ''}
+                  onChange={(event) =>
+                    setForm({ ...form, condition: event.target.value })
+                  }
+                  placeholder="status = 'completed'"
                   className="mt-1 block w-full rounded border border-slate-300 px-3 py-2 font-mono text-xs"
                 />
               </label>
@@ -425,7 +695,7 @@ export default function EventTriggerManager({
                                 bodyTemplate: '',
                                 cc: [],
                               }
-                            : { personaId: '', goalTemplate: '' },
+                            : { personaRef: '', goalTemplate: '' },
                     })
                   }
                   className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
@@ -437,18 +707,52 @@ export default function EventTriggerManager({
               </label>
               <label className="text-sm font-medium">
                 Suppression window
-                <input
-                  value={form.suppressionWindow}
-                  onChange={(event) =>
-                    setForm({ ...form, suppressionWindow: event.target.value })
+                <select
+                  value={
+                    suppressionOptions.some(
+                      ([code]) => code === form.suppressionWindow,
+                    )
+                      ? form.suppressionWindow
+                      : 'custom'
                   }
-                  placeholder="PT1H"
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      suppressionWindow:
+                        event.target.value === 'custom'
+                          ? ''
+                          : event.target.value,
+                    })
+                  }
                   className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
-                />
-                <span className="mt-1 block text-xs font-normal text-slate-500">
-                  ISO 8601 duration, such as PT1H.
-                </span>
+                >
+                  {suppressionOptions.map(([code, description]) => (
+                    <option key={code} value={code}>
+                      {description}
+                    </option>
+                  ))}
+                  <option value="custom">Custom duration</option>
+                </select>
               </label>
+              {!suppressionOptions.some(
+                ([code]) => code === form.suppressionWindow,
+              ) && (
+                <label className="text-sm font-medium">
+                  Custom suppression duration (ISO 8601)
+                  <input
+                    required
+                    value={form.suppressionWindow}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        suppressionWindow: event.target.value,
+                      })
+                    }
+                    placeholder="PT2H"
+                    className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
+                  />
+                </label>
+              )}
               <label className="text-sm font-medium">
                 Consolidate
                 <select
@@ -522,16 +826,53 @@ export default function EventTriggerManager({
               <div className="mt-4 space-y-3">
                 <label className="block text-sm font-medium">
                   Persona ID
-                  <input
+                  <select
                     required
-                    value={actionText(form, 'personaId')}
+                    value={actionText(form, 'personaRef')}
                     onChange={(event) =>
-                      updateAction('personaId', event.target.value)
+                      updateAction('personaRef', event.target.value)
                     }
-                    placeholder="care-coordinator"
+                    disabled={personaLoading || !!personaError}
                     className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
-                  />
+                  >
+                    <option value="">
+                      {personaLoading
+                        ? 'Loading personas...'
+                        : 'Select persona'}
+                    </option>
+                    {actionText(form, 'personaRef') &&
+                      !personas.some(
+                        (persona) =>
+                          persona.id === actionText(form, 'personaRef'),
+                      ) && (
+                        <option value={actionText(form, 'personaRef')}>
+                          {actionText(form, 'personaRef')} (unavailable)
+                        </option>
+                      )}
+                    {personas.map((persona) => (
+                      <option key={persona.id} value={persona.id}>
+                        {persona.name || persona.id}
+                      </option>
+                    ))}
+                  </select>
                 </label>
+                {personaError && (
+                  <p role="alert" className="text-sm text-rose-700">
+                    Unable to load personas: {personaError}{' '}
+                    <button
+                      type="button"
+                      className="text-cyan-800 underline"
+                      onClick={() => setPersonaAttempt((value) => value + 1)}
+                    >
+                      Retry
+                    </button>
+                  </p>
+                )}
+                {!personaLoading && !personaError && personas.length === 0 && (
+                  <p className="text-sm text-slate-600">
+                    No personas available.
+                  </p>
+                )}
                 <label className="block text-sm font-medium">
                   Goal template
                   <textarea

@@ -7,16 +7,22 @@ import {
   assignConfiguredAssetWorkflow,
   findWorkflowDefinition,
   listConfiguredAssets,
+  listTriggerPersonas,
   listWorkflowDefinitions,
   listOnboardingSessions,
   getOnboardingSession,
   removeConfiguredAssetWorkflow,
   sendOnboardingMessage,
   streamOnboardingSession,
+  createBusinessRule,
+  createEventTrigger,
+  listSandboxWorkflowDefinitions,
+  createSandboxWorkflow,
 } from './configuredAssetsService';
 
 vi.mock('./auth/oidc', () => ({
-  getAuthenticatedHeaders: vi.fn(async () => ({
+  getAuthenticatedHeaders: vi.fn(async (headers: Record<string, string>) => ({
+    ...headers,
     Authorization: 'Bearer test',
   })),
 }));
@@ -26,6 +32,96 @@ afterEach(() => {
 });
 
 describe('configured asset API', () => {
+  it('loads trigger personas from the authenticated tenant catalog', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify([
+            { id: 'care-coordinator', name: 'Care Coordinator' },
+          ]),
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await listTriggerPersonas()).toEqual([
+      { id: 'care-coordinator', name: 'Care Coordinator' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/admin/personas'),
+      expect.objectContaining({
+        credentials: 'include',
+        headers: expect.objectContaining({
+          'X-Tenant-ID': expect.any(String),
+          Authorization: 'Bearer test',
+        }),
+      }),
+    );
+  });
+  it('uses the sandbox for workflow reads and creation', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response('{}'),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await listSandboxWorkflowDefinitions('draft-1');
+    await createSandboxWorkflow(
+      {
+        resourceType: 'WorkflowDefinition',
+        name: 'purchase-order',
+        status: 'active',
+        stage: [],
+      },
+      'draft-1',
+    );
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({
+      'X-Sandbox-ID': 'draft-1',
+    });
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'POST',
+      headers: { 'X-Sandbox-ID': 'draft-1' },
+    });
+  });
+  it('sends sandbox headers for rule and trigger writes', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response('{}'),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createBusinessRule(
+      {
+        ruleId: 'check-order',
+        targetResourceType: 'PurchaseOrderReceipt',
+        triggerOperation: 'create',
+        phase: 'before',
+        mode: 'sync',
+        priority: 50,
+        enabled: true,
+        pluginId: 'spel-guard',
+        properties: {},
+        description: '',
+      },
+      'draft-1',
+    );
+    await createEventTrigger(
+      {
+        triggerId: 'receipt-event',
+        topicRef: 'receipt',
+        resourceType: 'PurchaseOrderReceipt',
+        scopeExtractor: '',
+        suppressionWindow: '0s',
+        consolidate: 'last',
+        actionType: 'rest-hook',
+        actionConfig: {},
+        enabled: true,
+      },
+      'draft-1',
+    );
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({
+      'X-Sandbox-ID': 'draft-1',
+    });
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({
+      'X-Sandbox-ID': 'draft-1',
+    });
+  });
   it('uses authenticated admin endpoints and encodes resource names', async () => {
     const fetchMock = vi.fn(
       async (_url: RequestInfo | URL) => new Response(JSON.stringify([])),
@@ -168,6 +264,24 @@ describe('configured asset API', () => {
           },
         ],
       },
+      {
+        session_id: 'session-user-named',
+        status: 'IN_PROGRESS',
+        conversation: [
+          {
+            role: 'user',
+            content:
+              'I want to draft a custom R5 resource named PurchaseOrder for medication stock.',
+          },
+        ],
+      },
+      {
+        session_id: 'session-no-name',
+        status: 'IN_PROGRESS',
+        conversation: [
+          { role: 'assistant', content: 'Here is my modeling and API design.' },
+        ],
+      },
     ];
     vi.stubGlobal(
       'fetch',
@@ -177,6 +291,8 @@ describe('configured asset API', () => {
     await expect(listOnboardingSessions()).resolves.toMatchObject([
       { sessionId: 'session-spec', entityName: 'BusinessApplication' },
       { sessionId: 'session-conversation', entityName: 'ClaimRequest' },
+      { sessionId: 'session-user-named', entityName: 'PurchaseOrder' },
+      { sessionId: 'session-no-name', entityName: undefined },
     ]);
   });
   it('uses a separate keepalive GET stream and receives connected events', async () => {

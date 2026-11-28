@@ -51,6 +51,22 @@ export const AgentBuilderRoute: React.FC<{ children?: React.ReactNode }> = ({
   );
 };
 
+export const DataAssetsRoute: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const { isAuthenticated, token } = useSelector(
+    (state: RootState) => state.auth,
+  );
+  return isAuthenticated &&
+    ['agentbuilder', 'tenant-admin', 'admin'].some((role) =>
+      hasRealmRole(token, role),
+    ) ? (
+    <>{children}</>
+  ) : (
+    <Navigate to="/" replace />
+  );
+};
+
 const AppRoutes: React.FC = () => {
   const isAuthenticated = useSelector(
     (state: RootState) => state.auth.isAuthenticated,
@@ -97,9 +113,9 @@ const AppRoutes: React.FC = () => {
           <Route
             path="/data-assets"
             element={
-              <AgentBuilderRoute>
+              <DataAssetsRoute>
                 <DataAssetsPage />
-              </AgentBuilderRoute>
+              </DataAssetsRoute>
             }
           />
           <Route path="/agent-builder" element={<AgentBuilderRoute />} />

@@ -27,6 +27,18 @@ vi.mock('../services/configuredAssetsService', () => ({
   listConfiguredAssets: vi.fn(async () => []),
   getConfiguredAsset: vi.fn(),
   getAssetBusinessRules: vi.fn(),
+  getConfiguredAssetWorkflow: vi.fn(async () => ({
+    resourceType: 'WorkflowDefinition',
+    stage: [],
+  })),
+  getDataSource: vi.fn(async () => ({
+    kind: 'INTERNAL',
+    scope: 'INTERNAL',
+    status: 'LIVE',
+  })),
+  listDataSources: vi.fn(async () => []),
+  saveDataSource: vi.fn(),
+  testDataSource: vi.fn(),
 }));
 
 afterEach(() => {
@@ -116,10 +128,10 @@ describe('DataAssetsPage', () => {
 
     expect(
       await screen.findByRole('heading', {
-        name: 'Data Foundry Service',
+        name: 'System catalogue of data, APIs, business logic, and workspace for managing onboarding',
       }),
     ).toBeTruthy();
-    expect(document.title).toBe('Data Foundry Service | AgentiFHIR Platform');
+    expect(document.title).toBe('Service Marketplace | AgentiFHIR Platform');
     expect(await screen.findAllByText('Read')).toHaveLength(3);
     expect(
       screen.getByText(/The Resource Catalogue gives your organization/),
@@ -129,7 +141,7 @@ describe('DataAssetsPage', () => {
     fireEvent.keyDown(resourceTab, { key: 'ArrowRight' });
     expect(
       screen
-        .getByRole('tab', { name: 'Data Assets' })
+        .getByRole('tab', { name: 'Service Builder' })
         .getAttribute('aria-selected'),
     ).toBe('true');
     expect(
@@ -138,7 +150,7 @@ describe('DataAssetsPage', () => {
         .closest('[role="tabpanel"]')
         ?.hasAttribute('hidden'),
     ).toBe(true);
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Data Assets' }), {
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Service Builder' }), {
       key: 'Home',
     });
     expect(resourceTab.getAttribute('aria-selected')).toBe('true');
@@ -235,7 +247,7 @@ describe('DataAssetsPage', () => {
     vi.mocked(getAssetBusinessRules).mockResolvedValue([]);
 
     render(<DataAssetsPage />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Data Assets' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Service Builder' }));
     await screen.findByText('1 data assets');
     fireEvent.click(
       await screen.findByRole('button', {
@@ -245,7 +257,7 @@ describe('DataAssetsPage', () => {
 
     expect(
       screen
-        .getByRole('tab', { name: 'Data Assets' })
+        .getByRole('tab', { name: 'Service Builder' })
         .getAttribute('aria-selected'),
     ).toBe('true');
     expect(
@@ -277,7 +289,7 @@ describe('DataAssetsPage', () => {
     vi.mocked(getAssetBusinessRules).mockResolvedValueOnce([]);
     render(<DataAssetsPage />);
     await screen.findByText('1 available resource types');
-    fireEvent.click(screen.getByRole('tab', { name: 'Data Assets' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Service Builder' }));
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'View Encounter configuration',
@@ -299,7 +311,7 @@ describe('DataAssetsPage', () => {
     );
     expect(
       screen
-        .getByRole('tab', { name: 'Data Assets' })
+        .getByRole('tab', { name: 'Service Builder' })
         .getAttribute('aria-selected'),
     ).toBe('true');
     expect(screen.getByRole('heading', { name: 'Encounter' })).toBeTruthy();
