@@ -12,8 +12,17 @@ import {
   sendOnboardingMessage,
   streamOnboardingSession,
 } from '../../services/configuredAssetsService';
+import {
+  getServiceChangeSet,
+  listServiceChangeSets,
+} from '../../services/serviceChangeSetService';
 
 type ChatMessage = { role: 'assistant' | 'user' | 'system'; content: string };
+type SessionListItem = OnboardingSessionSummary & {
+  setTitle?: string;
+  resourceTypes?: string[];
+  setUnavailable?: boolean;
+};
 const phases = [
   'Model',
   'APIs',
@@ -24,6 +33,18 @@ const phases = [
   'Test',
   'Review & Promote',
 ];
+const stageStatusLabel = (status?: string) => {
+  if (!status) return 'Unavailable';
+  return (
+    {
+      DONE: 'Complete',
+      IN_PROGRESS: 'In progress',
+      NOT_STARTED: 'Not started',
+      SKIPPED: 'Skipped',
+      STALE: 'Stale',
+    }[status] || status.replace(/_/g, ' ').toLowerCase()
+  );
+};
 const storageSkill = 'fhir4java-map-entity-storage';
 const ruleSkill = 'fhir4java-author-business-rule';
 const defaultSkill = 'fhir4java-model-resource-entity';
@@ -159,13 +180,17 @@ export default function ServiceOnboarding({
   onOpenChangeSet,
   launch,
   startImmediately = false,
+  initialSessionId,
 }: {
   onBack: () => void;
   onViewAsset: (resourceType: string) => void;
   onAddBusinessRules: (resourceType: string) => void;
   onBackToAsset: (resourceType: string, section?: 'storage' | 'rules') => void;
   onStartAnotherUpdate: (resourceType: string) => void;
-  onOpenChangeSet: (id: string) => void;
+  onOpenChangeSet: (
+    id: string,
+    section?: 'test-data' | 'tests' | 'review',
+  ) => void;
   launch?: {
     entrySkill?: string;
     context?: 'new' | 'storage' | 'rule' | 'reconcile';
@@ -173,8 +198,9 @@ export default function ServiceOnboarding({
     entityName?: string;
   };
   startImmediately?: boolean;
+  initialSessionId?: string;
 }) {
-  const [sessions, setSessions] = useState<OnboardingSessionSummary[]>([]);
+  const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [session, setSession] = useState<OnboardingSessionSummary | null>(null);
   const [showSessionHistory, setShowSessionHistory] =
     useState(!startImmediately);
@@ -201,6 +227,7 @@ export default function ServiceOnboarding({
   const [badges, setBadges] = useState<string[]>([]);
   const [turnText, setTurnText] = useState('');
   const responseTimer = useRef<number | null>(null);
+  const autoStartRequested = useRef(false);
   const sessionId = session?.sessionId;
   const entrySkill = session?.entrySkill || launch?.entrySkill || '';
   const storedContext = sessionId
@@ -228,18 +255,50 @@ export default function ServiceOnboarding({
     setBusy(true);
     void listOnboardingSessions()
       .then(async (result) => {
+        const sets = await listServiceChangeSets().catch(() => null);
         const hydrated = await Promise.all(
           result.map(async (item) => {
-            if (item.entityName || (item.currentPhase || 0) < 1) return item;
-            try {
-              const detail = await getOnboardingSession(item.sessionId);
+            const matches =
+              sets?.filter(
+                (set) =>
+                  set.sessionId === item.sessionId &&
+                  set.status !== 'DISCARDED',
+              ) || [];
+            if (matches.length !== 1)
               return {
-                ...detail,
                 ...item,
-                entityName: detail.entityName || item.entityName,
+                setUnavailable: sets === null || matches.length > 1,
+              };
+            const linked = matches[0];
+            try {
+              const details = await getServiceChangeSet(
+                linked.serviceChangeSetId,
+              );
+              const resourceTypes = details.data.items
+                ?.filter(
+                  (entry) =>
+                    entry.type === 'RESOURCE_CONFIG' &&
+                    entry.action !== 'DELETE',
+                )
+                .map((entry) => entry.key);
+              return {
+                ...item,
+                serviceChangeSetId: linked.serviceChangeSetId,
+                setTitle: /^Onboarding session [0-9a-f-]{36}$/i.test(
+                  linked.title,
+                )
+                  ? item.entityName
+                    ? `${item.entityName} Onboarding Set`
+                    : 'Onboarding set'
+                  : linked.title,
+                resourceTypes,
               };
             } catch {
-              return item;
+              return {
+                ...item,
+                serviceChangeSetId: linked.serviceChangeSetId,
+                setUnavailable: true,
+              };
             }
           }),
         );
@@ -380,6 +439,12 @@ export default function ServiceOnboarding({
     }
   };
 
+  useEffect(() => {
+    if (!startImmediately || autoStartRequested.current) return;
+    autoStartRequested.current = true;
+    void start();
+  }, [startImmediately]);
+
   const resume = async (id: string) => {
     setBusy(true);
     setError(null);
@@ -436,6 +501,12 @@ export default function ServiceOnboarding({
   const setLastDraft = (id: string) => {
     setDraft(localStorage.getItem(`service-onboarding-draft:${id}`) || '');
   };
+
+  useEffect(() => {
+    if (!initialSessionId || autoStartRequested.current) return;
+    autoStartRequested.current = true;
+    void resume(initialSessionId);
+  }, [initialSessionId]);
 
   const refreshSessionAfterTurn = async (targetSessionId = sessionId) => {
     if (!targetSessionId) return;
@@ -657,7 +728,6 @@ export default function ServiceOnboarding({
     const phaseItems = isReconcile
       ? reconcilePhases
       : phases.map((label, index) => ({ skill: '', label, phase: index + 1 }));
-    const activePhase = isReconcile ? activeReconcilePhase : phase;
     const completionList = completionChanges(turnText);
     const visibleMessages = messages.length
       ? messages
@@ -745,7 +815,8 @@ export default function ServiceOnboarding({
                 (item) => item.stage === number,
               );
               const completedPhase = stage?.status === 'DONE';
-              const active = number === activePhase;
+              const updating = isReconcile && number === activeReconcilePhase;
+              const inProgress = stage?.status === 'IN_PROGRESS';
               return (
                 <button
                   type="button"
@@ -755,8 +826,15 @@ export default function ServiceOnboarding({
                   }
                   onClick={() => {
                     if (number === 3) setSelectedStage(3);
-                    else if (session?.serviceChangeSetId)
-                      onOpenChangeSet(session.serviceChangeSetId);
+                    else if (session?.serviceChangeSetId && number >= 6)
+                      onOpenChangeSet(
+                        session.serviceChangeSetId,
+                        number === 6
+                          ? 'test-data'
+                          : number === 7
+                            ? 'tests'
+                            : 'review',
+                      );
                   }}
                   className="flex flex-1 items-center gap-1.5 text-left disabled:cursor-default"
                   title={[
@@ -768,7 +846,7 @@ export default function ServiceOnboarding({
                     .join(' · ')}
                 >
                   <span
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${completedPhase ? 'bg-slate-200 text-slate-600' : active ? 'bg-cyan-800 text-white' : 'bg-slate-100 text-slate-500'}`}
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${completedPhase ? 'bg-slate-200 text-slate-600' : inProgress || updating ? 'bg-cyan-800 text-white' : 'bg-slate-100 text-slate-500'}`}
                   >
                     {completedPhase
                       ? '✓'
@@ -776,15 +854,20 @@ export default function ServiceOnboarding({
                         ? '–'
                         : stage?.status === 'STALE'
                           ? '↻'
-                          : active && isReconcile
+                          : updating
                             ? '↻'
                             : number}
                   </span>
-                  <span
-                    className={`text-xs ${active ? 'font-semibold text-slate-900' : 'text-slate-500'}`}
-                  >
-                    {label}
-                    {active && isReconcile ? ' Updating' : ''}
+                  <span className="min-w-0 text-xs">
+                    <span
+                      className={`block ${inProgress || updating ? 'font-semibold text-slate-900' : 'text-slate-600'}`}
+                    >
+                      {label}
+                      {updating ? ' Updating' : ''}
+                    </span>
+                    <span className="block text-slate-500">
+                      {stageStatusLabel(stage?.status)}
+                    </span>
                   </span>
                   {index < phaseItems.length - 1 && (
                     <span
@@ -1193,12 +1276,23 @@ export default function ServiceOnboarding({
               >
                 <div className="flex items-start justify-between gap-3">
                   <h3 className="min-w-0 break-words text-sm font-semibold text-slate-900">
-                    {item.entityName || 'Untitled'}
+                    {item.entityName || 'Not recorded'}
                   </h3>
                   <span className="shrink-0 text-xs text-slate-500">
-                    {item.currentPhase || 1}/8
+                    {item.currentPhase
+                      ? `Last reported: ${phases[item.currentPhase - 1] || `Stage ${item.currentPhase}`}`
+                      : 'Progress unavailable'}
                   </span>
                 </div>
+                <p className="mt-2 text-xs text-slate-600">
+                  Onboarding set:{' '}
+                  {item.setUnavailable
+                    ? 'Unavailable'
+                    : item.setTitle || 'Not linked'}
+                  {item.resourceTypes?.length
+                    ? ` · Resources: ${item.resourceTypes.join(', ')}`
+                    : ''}
+                </p>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
                   <span
                     className={
@@ -1222,6 +1316,15 @@ export default function ServiceOnboarding({
                   </time>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 pt-2 text-sm">
+                  {item.serviceChangeSetId && (
+                    <button
+                      type="button"
+                      className="font-medium text-cyan-800 underline"
+                      onClick={() => onOpenChangeSet(item.serviceChangeSetId!)}
+                    >
+                      Open onboarding set
+                    </button>
+                  )}
                   {item.status === 'COMPLETED' ? (
                     <button
                       type="button"
@@ -1260,13 +1363,18 @@ export default function ServiceOnboarding({
             <table className="w-full min-w-[700px] text-left text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
-                  {['Entity', 'Phase', 'Status', 'Last updated', 'Actions'].map(
-                    (label) => (
-                      <th key={label} className="px-3 py-2">
-                        {label}
-                      </th>
-                    ),
-                  )}
+                  {[
+                    'Primary resource',
+                    'Onboarding set / resources',
+                    'Last reported phase',
+                    'Status',
+                    'Last updated',
+                    'Actions',
+                  ].map((label) => (
+                    <th key={label} className="px-3 py-2">
+                      {label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -1276,9 +1384,24 @@ export default function ServiceOnboarding({
                     className="border-t border-slate-100"
                   >
                     <td className="px-3 py-3 font-medium">
-                      {item.entityName || 'Untitled'}
+                      {item.entityName || 'Not recorded'}
                     </td>
-                    <td className="px-3 py-3">{item.currentPhase || 1}/8</td>
+                    <td className="px-3 py-3">
+                      {item.setUnavailable
+                        ? 'Unavailable'
+                        : item.setTitle || 'Not linked'}
+                      {item.resourceTypes?.length ? (
+                        <span className="block text-xs text-slate-500">
+                          {item.resourceTypes.join(', ')}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-3">
+                      {item.currentPhase
+                        ? phases[item.currentPhase - 1] ||
+                          `Stage ${item.currentPhase}`
+                        : 'Unavailable'}
+                    </td>
                     <td className="px-3 py-3">
                       {item.status === 'COMPLETED'
                         ? '✓ Complete'
@@ -1293,6 +1416,17 @@ export default function ServiceOnboarding({
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex gap-3">
+                        {item.serviceChangeSetId && (
+                          <button
+                            type="button"
+                            className="text-cyan-800 underline"
+                            onClick={() =>
+                              onOpenChangeSet(item.serviceChangeSetId!)
+                            }
+                          >
+                            Open onboarding set
+                          </button>
+                        )}
                         {item.status === 'COMPLETED' ? (
                           <button
                             type="button"

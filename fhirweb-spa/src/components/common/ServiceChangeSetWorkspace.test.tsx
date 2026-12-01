@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ServiceChangeSetWorkspace from './ServiceChangeSetWorkspace';
@@ -13,8 +14,10 @@ import {
 } from '../../services/configuredAssetsService';
 import {
   createServiceChangeSet,
+  changeSetAction,
   getServiceChangeSet,
   listServiceChangeSets,
+  markChangeSetStage,
 } from '../../services/serviceChangeSetService';
 
 vi.mock('./SandboxTestsPanel', () => ({
@@ -33,12 +36,18 @@ vi.mock('./DraftAssetDetail', () => ({
   default: ({
     asset,
     onBack,
+    businessLogicProgress,
+    eventsProgress,
   }: {
     asset: { resourceType: string };
     onBack: () => void;
+    businessLogicProgress?: React.ReactNode;
+    eventsProgress?: React.ReactNode;
   }) => (
     <section aria-label="Selected draft resource">
       <h3>{asset.resourceType} details</h3>
+      {businessLogicProgress}
+      {eventsProgress}
       <button type="button" onClick={onBack}>
         Back to resources
       </button>
@@ -46,6 +55,7 @@ vi.mock('./DraftAssetDetail', () => ({
   ),
 }));
 vi.mock('../../services/configuredAssetsService', () => ({
+  getDataSource: vi.fn().mockResolvedValue({ kind: 'INTERNAL' }),
   listOnboardingSessions: vi.fn().mockResolvedValue([]),
   getOnboardingSession: vi.fn().mockResolvedValue({ stages: [] }),
 }));
@@ -79,9 +89,291 @@ vi.mock('../../services/serviceChangeSetService', () => ({
   setChangeSetItemScope: vi.fn(),
   ChangeSetError: Error,
 }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 describe('service change set workspace', () => {
+  it('shows linked session stages and distinct evidence for each resource', async () => {
+    const onOpenSession = vi.fn();
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      etag: '"1"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        sessionId: 'session-1',
+        title: 'Order',
+        status: 'DRAFT',
+        tenantId: 'default',
+        createdBy: 'author',
+        needsReview: false,
+        permissions: {},
+        stages: [],
+        items: [
+          { type: 'RESOURCE_CONFIG', key: 'PurchaseOrder', action: 'CREATE' },
+          {
+            type: 'RESOURCE_CONFIG',
+            key: 'PurchaseOrderReceipt',
+            action: 'CREATE',
+          },
+          {
+            type: 'CONFORMANCE',
+            key: 'definition',
+            action: 'CREATE',
+            proposedContent: {
+              resourceType: 'StructureDefinition',
+              type: 'PurchaseOrder',
+            },
+          },
+          {
+            type: 'CONFORMANCE',
+            key: 'search',
+            action: 'CREATE',
+            proposedContent: {
+              resourceType: 'SearchParameter',
+              base: ['PurchaseOrderReceipt'],
+            },
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'session-1',
+      serviceChangeSetId: 'draft-1',
+      status: 'IN_PROGRESS',
+      stages: [
+        { stage: 1, name: 'Model', status: 'NOT_STARTED' },
+        {
+          stage: 3,
+          name: 'Data source',
+          status: 'SKIPPED',
+          summary: 'internal PostgreSQL',
+        },
+      ],
+    });
+    render(
+      <ServiceChangeSetWorkspace
+        initialId="draft-1"
+        onBack={vi.fn()}
+        onOpenSession={onOpenSession}
+      />,
+    );
+    const setup = await screen.findByRole('region', {
+      name: 'AI-assisted setup',
+    });
+    expect(await within(setup).findByText('Not started')).toBeInTheDocument();
+    expect(
+      within(setup).getByText(/Skipped · internal PostgreSQL/),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(setup).getByRole('button', { name: 'View / resume setup' }),
+    );
+    expect(onOpenSession).toHaveBeenCalledWith('session-1');
+    const progress = screen.getByRole('region', {
+      name: 'Resource setup progress',
+    });
+    const order = within(progress).getByRole('row', {
+      name: /PurchaseOrder Drafted Not found/,
+    });
+    const receipt = within(progress).getByRole('row', {
+      name: /PurchaseOrderReceipt Not found Drafted/,
+    });
+    expect(
+      await within(order).findByText('Internal PostgreSQL'),
+    ).toBeInTheDocument();
+    expect(
+      within(receipt).getByText('Internal PostgreSQL'),
+    ).toBeInTheDocument();
+  });
+  it.each([
+    ['test-data', 'Sandbox test data'],
+    ['tests', 'Sandbox tests'],
+    ['review', 'Review and onboarding changes'],
+  ] as const)(
+    'opens the %s section when requested',
+    async (section, region) => {
+      render(
+        <ServiceChangeSetWorkspace
+          initialId="draft-1"
+          initialSection={section}
+          onBack={vi.fn()}
+        />,
+      );
+      expect(
+        await screen.findByRole('region', { name: region }),
+      ).toBeInTheDocument();
+    },
+  );
+  it('requires the exact displayed name before discarding a set with its latest ETag', async () => {
+    const item = {
+      serviceChangeSetId: 'draft-delete',
+      title: 'Purchase Order Onboarding Set',
+      status: 'DRAFT',
+      tenantId: 'default',
+      createdBy: 'author',
+      needsReview: false,
+      permissions: { canDiscard: true },
+      itemCount: 0,
+    };
+    vi.mocked(listServiceChangeSets)
+      .mockResolvedValueOnce([item] as never)
+      .mockResolvedValueOnce([{ ...item, status: 'DISCARDED' }] as never);
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      data: item,
+      etag: '"latest"',
+    } as never);
+    vi.mocked(changeSetAction).mockResolvedValueOnce({
+      data: { ...item, status: 'DISCARDED' },
+      etag: '"next"',
+    } as never);
+    render(<ServiceChangeSetWorkspace onBack={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Delete Purchase Order Onboarding Set',
+      }),
+    );
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Delete onboarding set?',
+    });
+    expect(dialog).toHaveTextContent('record remains available for history');
+    const confirm = within(dialog).getByRole('button', {
+      name: 'Delete onboarding set',
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Onboarding set name'), {
+      target: { value: 'purchase order onboarding set' },
+    });
+    expect(confirm).toBeDisabled();
+    expect(changeSetAction).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('Onboarding set name'), {
+      target: { value: item.title },
+    });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(changeSetAction).toHaveBeenCalledWith(
+        'draft-delete',
+        'discard',
+        '"latest"',
+      ),
+    );
+    expect(
+      await screen.findByText(/Onboarding set discarded/),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(listServiceChangeSets).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('No onboarding sets.')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Purchase Order Onboarding Set/ }),
+    ).toBeNull();
+  });
+
+  it('hides discarded sets but retains other statuses on initial load', async () => {
+    const item = {
+      serviceChangeSetId: 'draft',
+      title: 'Active set',
+      status: 'DRAFT',
+      tenantId: 'default',
+      createdBy: 'author',
+      needsReview: false,
+      permissions: {},
+    };
+    vi.mocked(listServiceChangeSets).mockResolvedValueOnce([
+      item,
+      {
+        ...item,
+        serviceChangeSetId: 'discarded',
+        title: 'Discarded set',
+        status: 'DISCARDED',
+      },
+      {
+        ...item,
+        serviceChangeSetId: 'promoted',
+        title: 'Promoted set',
+        status: 'PROMOTED',
+      },
+    ] as never);
+    render(<ServiceChangeSetWorkspace onBack={vi.fn()} />);
+    expect(
+      await screen.findByRole('button', { name: /Active set/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Promoted set/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Discarded set/ })).toBeNull();
+  });
+
+  it('cancels without discarding and hides delete when permission is absent', async () => {
+    const item = {
+      serviceChangeSetId: 'draft-delete',
+      title: 'Test set',
+      status: 'DRAFT',
+      tenantId: 'default',
+      createdBy: 'author',
+      needsReview: false,
+      permissions: { canDiscard: true },
+    };
+    vi.mocked(listServiceChangeSets).mockResolvedValueOnce([
+      item,
+      {
+        ...item,
+        serviceChangeSetId: 'other',
+        title: 'Other set',
+        permissions: { canDiscard: false },
+      },
+    ] as never);
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      data: item,
+      etag: '"1"',
+    } as never);
+    render(<ServiceChangeSetWorkspace onBack={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete Test set' }),
+    );
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(changeSetAction).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole('button', { name: 'Delete Other set' }),
+    ).toBeNull();
+  });
+
+  it('closes the confirmation and refreshes the list on an ETag conflict', async () => {
+    const item = {
+      serviceChangeSetId: 'draft-delete',
+      title: 'Test set',
+      status: 'DRAFT',
+      tenantId: 'default',
+      createdBy: 'author',
+      needsReview: false,
+      permissions: { canDiscard: true },
+    };
+    vi.mocked(listServiceChangeSets)
+      .mockResolvedValueOnce([item] as never)
+      .mockResolvedValueOnce([item] as never);
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      data: item,
+      etag: '"1"',
+    } as never);
+    vi.mocked(changeSetAction).mockRejectedValueOnce(
+      Object.assign(new Error('Conflict'), { status: 412 }),
+    );
+    render(<ServiceChangeSetWorkspace onBack={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete Test set' }),
+    );
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.change(within(dialog).getByLabelText('Onboarding set name'), {
+      target: { value: 'Test set' },
+    });
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete onboarding set' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Someone changed this onboarding set',
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(listServiceChangeSets).toHaveBeenCalledTimes(2));
+  });
   it('creates a draft and opens its detail', async () => {
     vi.mocked(listServiceChangeSets).mockResolvedValueOnce([]);
     vi.mocked(createServiceChangeSet).mockResolvedValueOnce({
@@ -137,8 +429,8 @@ describe('service change set workspace', () => {
   });
   it('disables review submission while stage eight has blockers', async () => {
     render(<ServiceChangeSetWorkspace initialId="draft-1" onBack={vi.fn()} />);
-    expect(await screen.findByText('Tests failed')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    expect(screen.getByText('Tests failed')).toBeTruthy();
     expect(
       screen.getByText(
         /Submit for review becomes available after the Review stage blockers are resolved/,
@@ -171,7 +463,7 @@ describe('service change set workspace', () => {
     await waitFor(() => expect(getServiceChangeSet).toHaveBeenCalledTimes(2));
     expect(screen.getByText('Test evidence')).toBeTruthy();
   });
-  it('shows the current stage, clarifies unavailable progress, and links HTTP(S) URLs', async () => {
+  it('shows progress in the corresponding tabs and links HTTP(S) URLs', async () => {
     vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
       etag: '"1"',
       data: {
@@ -266,30 +558,14 @@ describe('service change set workspace', () => {
       ],
     });
     render(<ServiceChangeSetWorkspace initialId="draft-1" onBack={vi.fn()} />);
-    expect(await screen.findByText('1. Model')).toBeTruthy();
-    await waitFor(() =>
-      expect(screen.queryByText('Progress unavailable')).toBeNull(),
-    );
     expect(
-      screen.queryByText(/Progress for Model, APIs, and Data sources/),
+      await screen.findByRole('heading', { name: 'Promotion impact' }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('list', { name: 'Onboarding set stages' }),
     ).toBeNull();
-    for (const stageName of ['1. Model', '2. APIs', '3. Data sources']) {
-      const stage = screen.getByText(stageName).closest('li');
-      expect(stage).toHaveTextContent('Complete');
-    }
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Current stage: 7 of 8 · Test',
-    );
-    expect(
-      screen.getByText(
-        'Resource configurations and StructureDefinitions are present in this onboarding set.',
-      ),
-    ).toBeTruthy();
-    expect(
-      screen.getByText(
-        'Search parameters or operations are present for each drafted resource.',
-      ),
-    ).toBeTruthy();
+    expect(screen.queryByText('1. Model')).toBeNull();
+    expect(screen.queryByText(/Current stage:/)).toBeNull();
     const resourceSummary = screen.getByRole('region', {
       name: 'Resources in this onboarding set',
     });
@@ -325,6 +601,14 @@ describe('service change set workspace', () => {
         name: 'PurchaseOrderReceipt details',
       }),
     ).toBeTruthy();
+    expect(
+      screen.getByRole('region', {
+        name: 'Business logic onboarding set progress',
+      }),
+    ).toHaveTextContent('In progress');
+    expect(
+      screen.getByRole('region', { name: 'Events onboarding set progress' }),
+    ).toHaveTextContent('Not started');
     fireEvent.click(screen.getByRole('button', { name: 'Back to resources' }));
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(
@@ -360,5 +644,137 @@ describe('service change set workspace', () => {
     });
     expect(url.getAttribute('rel')).toContain('noopener');
     expect(screen.queryByRole('link', { name: /javascript:/ })).toBeNull();
+  });
+
+  it('keeps set-wide stage actions in their respective tabs', async () => {
+    const result = {
+      etag: '"1"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        title: 'Test set',
+        status: 'DRAFT',
+        tenantId: 'default',
+        createdBy: 'author',
+        needsReview: false,
+        permissions: { canEdit: true },
+        items: [{ type: 'RESOURCE_CONFIG', key: 'Patient', action: 'CREATE' }],
+        stages: [
+          { stage: 4, status: 'IN_PROGRESS' },
+          { stage: 5, status: 'NOT_STARTED' },
+          { stage: 6, status: 'DONE' },
+          { stage: 7, status: 'NOT_STARTED' },
+          { stage: 8, status: 'NOT_STARTED', blockers: ['Tests required'] },
+        ],
+      },
+    };
+    for (let count = 0; count < 5; count++)
+      vi.mocked(getServiceChangeSet).mockResolvedValueOnce(result as never);
+    vi.mocked(markChangeSetStage).mockResolvedValue({} as never);
+    const prompt = vi
+      .spyOn(window, 'prompt')
+      .mockReturnValueOnce(' ')
+      .mockReturnValueOnce('Not applicable');
+    render(<ServiceChangeSetWorkspace initialId="draft-1" onBack={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Resources & Configuration' }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: /View resource configuration/ }),
+    );
+    const business = screen.getByRole('region', {
+      name: 'Business logic onboarding set progress',
+    });
+    fireEvent.click(
+      within(business).getByRole('button', {
+        name: 'Mark business logic complete for onboarding set',
+      }),
+    );
+    await waitFor(() =>
+      expect(markChangeSetStage).toHaveBeenCalledWith(
+        'draft-1',
+        4,
+        'DONE',
+        undefined,
+      ),
+    );
+    await waitFor(() => expect(getServiceChangeSet).toHaveBeenCalledTimes(2));
+    const events = screen.getByRole('region', {
+      name: 'Events onboarding set progress',
+    });
+    fireEvent.click(
+      within(events).getByRole('button', {
+        name: 'Skip events for onboarding set',
+      }),
+    );
+    await waitFor(() =>
+      expect(markChangeSetStage).toHaveBeenCalledWith(
+        'draft-1',
+        5,
+        'SKIPPED',
+        undefined,
+      ),
+    );
+    await waitFor(() => expect(getServiceChangeSet).toHaveBeenCalledTimes(3));
+    fireEvent.click(screen.getByRole('button', { name: 'Test data' }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Reopen test data for onboarding set',
+      }),
+    );
+    await waitFor(() =>
+      expect(markChangeSetStage).toHaveBeenCalledWith(
+        'draft-1',
+        6,
+        'IN_PROGRESS',
+        undefined,
+      ),
+    );
+    await waitFor(() => expect(getServiceChangeSet).toHaveBeenCalledTimes(4));
+    fireEvent.click(screen.getByRole('button', { name: 'Tests' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Skip test for onboarding set' }),
+    );
+    expect(markChangeSetStage).toHaveBeenCalledTimes(3);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Skip test for onboarding set' }),
+    );
+    await waitFor(() =>
+      expect(markChangeSetStage).toHaveBeenCalledWith(
+        'draft-1',
+        7,
+        'SKIPPED',
+        'Not applicable',
+      ),
+    );
+    prompt.mockRestore();
+  });
+
+  it('shows unavailable progress without stage actions for a read-only set', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      etag: '"1"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        title: 'Read only',
+        status: 'DRAFT',
+        tenantId: 'default',
+        createdBy: 'author',
+        needsReview: false,
+        permissions: { canEdit: false },
+        items: [],
+        stages: [{ stage: 7, status: 'NOT_STARTED' }],
+      },
+    } as never);
+    render(<ServiceChangeSetWorkspace initialId="draft-1" onBack={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Test data' }));
+    expect(
+      screen.getByRole('region', { name: 'Test data onboarding set progress' }),
+    ).toHaveTextContent('Progress unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Tests' }));
+    expect(
+      screen.getByRole('region', { name: 'Test onboarding set progress' }),
+    ).toHaveTextContent('Not started');
+    expect(
+      screen.queryByRole('button', { name: 'Skip test for onboarding set' }),
+    ).toBeNull();
   });
 });

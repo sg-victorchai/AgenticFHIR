@@ -83,12 +83,89 @@ vi.mock('./EventTriggerManager', () => ({
 vi.mock('./DataSourcePanel', () => ({
   default: () => <div>Data source editor</div>,
 }));
+vi.mock('./DraftWorkflowPanel', () => ({
+  default: ({
+    onOpenRules,
+    onOpenWorkflows,
+  }: {
+    onOpenRules: () => void;
+    onOpenWorkflows?: () => void;
+  }) => (
+    <div>
+      Workflow editor
+      <button type="button" onClick={onOpenRules}>
+        Review business rules
+      </button>
+      <button type="button" onClick={onOpenWorkflows}>
+        Open workflows &amp; templates
+      </button>
+    </div>
+  ),
+}));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
 
 describe('draft asset detail', () => {
+  it('navigates from workflow guidance to the rules and workflow sections', () => {
+    const openWorkflows = vi.fn();
+    render(
+      <DraftAssetDetail
+        asset={{
+          resourceType: 'PurchaseOrderReceipt',
+          authoringSource: 'portal',
+          enabled: true,
+          fhirVersions: ['R5'],
+          businessRuleCount: 0,
+          workflowName: null,
+          status: 'DRAFT',
+        }}
+        changeSetId="draft-1"
+        onBack={vi.fn()}
+        onOpenChangeSet={vi.fn()}
+        onOpenWorkflows={openWorkflows}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open workflows & templates' }),
+    );
+    expect(openWorkflows).toHaveBeenCalledOnce();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Review business rules' }),
+    );
+    expect(screen.getByText('Rule editor')).toBeVisible();
+  });
+  it('shows set progress only in the matching configuration tabs', () => {
+    render(
+      <DraftAssetDetail
+        asset={{
+          resourceType: 'PurchaseOrderReceipt',
+          authoringSource: 'portal',
+          enabled: true,
+          fhirVersions: ['R5'],
+          businessRuleCount: 0,
+          workflowName: null,
+          status: 'DRAFT',
+        }}
+        changeSetId="draft-1"
+        onBack={vi.fn()}
+        onOpenChangeSet={vi.fn()}
+        businessLogicProgress={<div>Set business progress</div>}
+        eventsProgress={<div>Set event progress</div>}
+      />,
+    );
+    expect(screen.queryByText('Set business progress')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Business Rules' }));
+    expect(screen.getByText('Set business progress')).toBeInTheDocument();
+    expect(screen.queryByText('Set event progress')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    expect(screen.getByText('Set business progress')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Events' }));
+    expect(screen.getByText('Set event progress')).toBeInTheDocument();
+    expect(screen.queryByText('Set business progress')).toBeNull();
+  });
   it('loads draft rules from the selected sandbox', async () => {
     render(
       <DraftAssetDetail

@@ -86,6 +86,108 @@ describe('draft workflow assignment', () => {
     expect(getServiceChangeSet).toHaveBeenCalledWith('draft-1');
   });
 
+  it('shows the assigned workflow details and navigates to setup', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValue(
+      setResult([assignmentItem('PurchaseOrder', 'order-lifecycle')]),
+    );
+    vi.mocked(listSandboxWorkflowDefinitions).mockResolvedValue({
+      resourceType: 'Bundle',
+      entry: [
+        {
+          resource: {
+            resourceType: 'WorkflowDefinition',
+            title: 'Purchase Order Lifecycle',
+            identifier: [{ value: 'order-lifecycle' }],
+            stage: [
+              {
+                stageId: 'draft',
+                label: 'Draft',
+                action: [
+                  {
+                    actionId: 'approve',
+                    actionType: 'transition',
+                    toStage: 'approved',
+                    conditionalToStage: [
+                      { toStage: 'review', conditionQuery: 'status=held' },
+                    ],
+                  },
+                ],
+              },
+              { stageId: 'approved', label: 'Approved' },
+            ],
+          },
+        },
+      ],
+    });
+    const openRules = vi.fn();
+    const openWorkflows = vi.fn();
+    render(
+      <DraftWorkflowPanel
+        resourceType="PurchaseOrder"
+        changeSetId="draft-1"
+        onOpenRules={openRules}
+        onOpenWorkflows={openWorkflows}
+        rules={[
+          {
+            ruleId: 'bootstrap',
+            targetResourceType: 'PurchaseOrder',
+            triggerOperation: 'CREATE',
+            phase: 'pre',
+            mode: 'sync',
+            priority: 1,
+            pluginId: 'workflow-bootstrap',
+            enabled: true,
+            properties: {
+              'conditional-initial-stages': [
+                { condition: "status = 'draft'", stage: 'draft' },
+              ],
+            },
+            authoringSource: 'portal',
+          },
+        ]}
+      />,
+    );
+    expect(await screen.findByText('draft → approved')).toBeVisible();
+    expect(screen.getByText('Conditional:').closest('li')).toHaveTextContent(
+      'draft → review · status=held',
+    );
+    expect(screen.getByText("status = 'draft'")).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View workflow definition' }),
+    );
+    expect(
+      screen.getByRole('region', { name: 'Workflow overview' }),
+    ).toHaveTextContent('Approved');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Review business rules' }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open workflows & templates' }),
+    );
+    expect(openRules).toHaveBeenCalledOnce();
+    expect(openWorkflows).toHaveBeenCalledOnce();
+  });
+
+  it('reports initial-stage rules as unavailable when loading fails', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValue(
+      setResult([assignmentItem('PurchaseOrder', 'order-lifecycle')]),
+    );
+    render(
+      <DraftWorkflowPanel
+        resourceType="PurchaseOrder"
+        changeSetId="draft-1"
+        rules={[]}
+        rulesError="Network error"
+      />,
+    );
+    expect(
+      await screen.findByText('Initial-stage rules are unavailable.'),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/No conditional initial-stage mappings/),
+    ).toBeNull();
+  });
+
   it('assigns in the selected sandbox and confirms the saved assignment', async () => {
     vi.mocked(getServiceChangeSet)
       .mockResolvedValueOnce(setResult([]))

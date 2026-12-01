@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import FhirWriteEditor, { fhirWriteProblems } from './FhirWriteEditor';
 import {
   createEventTrigger,
   deleteEventTrigger,
@@ -6,6 +7,8 @@ import {
   listEventTriggers,
   listTriggerPersonas,
   listSubscriptionTopics,
+  previewEventTrigger,
+  type FhirWritePreview,
   replaceEventTrigger,
   saveSubscriptionTopic,
   SubscriptionTopicSummary,
@@ -75,6 +78,12 @@ export default function EventTriggerManager({
   const [personaLoading, setPersonaLoading] = useState(false);
   const [personaError, setPersonaError] = useState<string | null>(null);
   const [personaAttempt, setPersonaAttempt] = useState(0);
+  const [previewResourceText, setPreviewResourceText] = useState('');
+  const [previewResult, setPreviewResult] = useState<FhirWritePreview | null>(
+    null,
+  );
+  const [previewError, setPreviewError] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(false);
 
   useEffect(() => {
     if (editing === false || form.actionType !== 'persona-mission') return;
@@ -212,6 +221,9 @@ export default function EventTriggerManager({
     setEditing(trigger || null);
     setForm(next);
     setHeadersText(JSON.stringify(next.actionConfig.headers || {}, null, 2));
+    setPreviewResourceText(JSON.stringify({ resourceType }, null, 2));
+    setPreviewResult(null);
+    setPreviewError('');
     setError(null);
   };
 
@@ -221,8 +233,48 @@ export default function EventTriggerManager({
       actionConfig: { ...current.actionConfig, [key]: value },
     }));
 
+  const previewFhirWrite = async () => {
+    setPreviewError('');
+    setPreviewResult(null);
+    let sample: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(previewResourceText);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+        throw new Error('Sample resource must be a JSON object.');
+      sample = parsed as Record<string, unknown>;
+    } catch (failure) {
+      setPreviewError('Sample resource must be valid JSON.');
+      return;
+    }
+    const problems = fhirWriteProblems(form.actionConfig);
+    if (problems.length) {
+      setPreviewError(problems.join(' '));
+      return;
+    }
+    setPreviewBusy(true);
+    try {
+      const result = await previewEventTrigger(form, sample);
+      setPreviewResult(result);
+    } catch (failure) {
+      setPreviewError(
+        failure instanceof Error
+          ? failure.message
+          : 'Unable to preview this FHIR write.',
+      );
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (form.actionType === 'fhir-write') {
+      const problems = fhirWriteProblems(form.actionConfig);
+      if (problems.length) {
+        setError(problems.join(' '));
+        return;
+      }
+    }
     if (
       form.actionType === 'persona-mission' &&
       (personaLoading || personaError || !actionText(form, 'personaRef').trim())
@@ -695,7 +747,13 @@ export default function EventTriggerManager({
                                 bodyTemplate: '',
                                 cc: [],
                               }
-                            : { personaRef: '', goalTemplate: '' },
+                            : event.target.value === 'fhir-write'
+                              ? {
+                                  resourceType: '',
+                                  operation: 'create',
+                                  mapping: [],
+                                }
+                              : { personaRef: '', goalTemplate: '' },
                     })
                   }
                   className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
@@ -703,6 +761,7 @@ export default function EventTriggerManager({
                   <option value="rest-hook">Call external API</option>
                   <option value="persona-mission">Trigger AI persona</option>
                   <option value="email">Send email</option>
+                  <option value="fhir-write">Write FHIR resource</option>
                 </select>
               </label>
               <label className="text-sm font-medium">
@@ -767,6 +826,72 @@ export default function EventTriggerManager({
                 </select>
               </label>
             </div>
+            {form.actionType === 'fhir-write' && (
+              <div className="space-y-4">
+                <FhirWriteEditor
+                  value={form.actionConfig}
+                  onChange={(actionConfig) => {
+                    setPreviewResult(null);
+                    setForm((current) => ({ ...current, actionConfig }));
+                  }}
+                />
+                <section
+                  aria-label="FHIR write preview"
+                  className="space-y-2 border-t border-slate-200 pt-3"
+                >
+                  <div>
+                    <h4 className="font-semibold">Try it · dry run</h4>
+                    <p className="text-xs text-slate-600">
+                      Maps the sample resource only. This endpoint does not
+                      execute the FHIR write.
+                    </p>
+                  </div>
+                  <label className="block text-sm">
+                    Sample triggering resource (JSON)
+                    <textarea
+                      aria-label="Sample triggering resource"
+                      rows={6}
+                      value={previewResourceText}
+                      onChange={(event) =>
+                        setPreviewResourceText(event.target.value)
+                      }
+                      className="mt-1 block w-full rounded border border-slate-300 p-2 font-mono text-xs"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={previewBusy || busy}
+                    onClick={() => void previewFhirWrite()}
+                    className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-900 disabled:opacity-50"
+                  >
+                    {previewBusy ? 'Previewing…' : 'Preview mapped write'}
+                  </button>
+                  {previewError && (
+                    <p role="alert" className="text-sm text-rose-700">
+                      {previewError}
+                    </p>
+                  )}
+                  {previewResult && (
+                    <div
+                      role="status"
+                      className="space-y-1 border-l-4 border-cyan-600 bg-cyan-50 p-3 text-sm"
+                    >
+                      <p>
+                        <strong>Target:</strong>{' '}
+                        {previewResult.targetType ||
+                          actionText(form, 'resourceType')}{' '}
+                        ·{' '}
+                        {previewResult.operation ||
+                          actionText(form, 'operation')}
+                      </p>
+                      <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
+                        {JSON.stringify(previewResult.body, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
             {form.actionType === 'rest-hook' && (
               <div className="mt-4 space-y-3">
                 <label className="block text-sm font-medium">

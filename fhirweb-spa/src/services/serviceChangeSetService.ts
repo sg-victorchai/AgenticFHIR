@@ -15,6 +15,7 @@ export interface ChangeSetItem {
 export interface ServiceChangeSet {
   serviceChangeSetId: string;
   title: string;
+  sessionId?: string | null;
   status: string;
   createdBy: string;
   createdAt?: string | null;
@@ -176,6 +177,7 @@ export interface SandboxTestCase {
   };
   lastResult?: string | null;
   lastRunId?: string | null;
+  lastRunAt?: string | null;
   lastDetail?: { failures?: unknown[] } | null;
 }
 

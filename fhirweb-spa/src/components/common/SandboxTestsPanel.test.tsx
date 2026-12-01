@@ -32,6 +32,57 @@ afterEach(() => {
 });
 
 describe('sandbox testing', () => {
+  it('identifies explicit approval requests and shows recorded run times', async () => {
+    vi.mocked(listSandboxTests).mockResolvedValueOnce([
+      {
+        testId: 'approval',
+        request: {
+          method: 'POST',
+          path: '/fhir/r5/WorkflowInstance/one/$approve',
+        },
+        expect: {},
+        lastResult: 'PASSED',
+        lastRunId: 'one',
+        lastRunAt: '2026-12-01T14:00:00Z',
+      },
+      {
+        testId: 'creation',
+        request: { method: 'POST', path: '/fhir/r5/PurchaseOrder' },
+        expect: {},
+      },
+      {
+        testId: 'transition',
+        request: {
+          method: 'POST',
+          path: '/fhir/r5/WorkflowInstance/two/$transition',
+          body: {
+            resourceType: 'Parameters',
+            parameter: [{ name: 'actionId', valueString: '$reject' }],
+          },
+        },
+        expect: {},
+        lastRunAt: '2026-12-01T15:00:00Z',
+      },
+    ]);
+    render(<SandboxTestsPanel changeSetId="draft-1" canEdit />);
+    const approval = (
+      await screen.findByText('approval', { selector: 'strong' })
+    ).closest('summary')!;
+    expect(approval).toHaveTextContent('Approval action');
+    expect(approval).toHaveTextContent(
+      `Last run: ${new Date('2026-12-01T14:00:00Z').toLocaleString()}`,
+    );
+    const creation = screen
+      .getByText('creation', { selector: 'strong' })
+      .closest('summary')!;
+    expect(creation).not.toHaveTextContent('Approval action');
+    expect(creation).toHaveTextContent('Not run yet');
+    const transition = screen
+      .getByText('transition', { selector: 'strong' })
+      .closest('summary')!;
+    expect(transition).toHaveTextContent('Approval action');
+    expect(transition).toHaveTextContent('Previous run:');
+  });
   it('shows purpose, input, expectations and actual run output', async () => {
     const savedTests = [
       {

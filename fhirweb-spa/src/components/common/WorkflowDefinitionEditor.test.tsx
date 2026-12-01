@@ -123,6 +123,310 @@ const fixture = () => ({
 });
 
 describe('WorkflowDefinitionEditor', () => {
+  it('accepts omitted empty recognition expressions on newly saved stages', async () => {
+    let saved: any;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          saved = JSON.parse(String(init.body));
+          return new Response('{}');
+        }
+        const result = saved ? structuredClone(saved) : fixture();
+        if (saved) delete result.stage[result.stage.length - 1].stageExpression;
+        return new Response(JSON.stringify(result));
+      }),
+    );
+    render(
+      <WorkflowDefinitionEditor
+        changeSetId="draft"
+        workflowId="one"
+        canEdit
+        onBack={vi.fn()}
+      />,
+    );
+    await screen.findByDisplayValue('Original');
+    fireEvent.click(screen.getByRole('button', { name: 'Add stage' }));
+    fireEvent.change(screen.getByLabelText('Stage label'), {
+      target: { value: 'Review' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save to change set' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'saved to the change set',
+    );
+  });
+  it('recognizes uppercase deadline actions and requires an escalation target', async () => {
+    const original = fixture();
+    Object.assign(original.stage[0], {
+      stageType: 'approval',
+      approvalConfig: {
+        group: 'PO_TECH_REVIEW',
+        toStage: 'done',
+        rejectStage: 'done',
+        deadlineDuration: 'P7D',
+        onDeadline: 'ESCALATE',
+      },
+    });
+    const fetchMock = vi.fn(
+      async (url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify(
+            String(url).includes('/api/admin/operation-groups') ? [] : original,
+          ),
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <WorkflowDefinitionEditor
+        changeSetId="draft"
+        workflowId="one"
+        canEdit
+        onBack={vi.fn()}
+      />,
+    );
+    await screen.findByDisplayValue('Original');
+    expect(screen.getByLabelText('On deadline')).toHaveValue('escalate');
+    expect(screen.getByLabelText('Escalate to operation group')).toBeInvalid();
+    fireEvent.click(screen.getByRole('button', { name: 'Save to change set' }));
+    expect(
+      fetchMock.mock.calls.every(([, init]) => !init || init.method !== 'PUT'),
+    ).toBe(true);
+  });
+  it('saves approval stage configuration through the existing workflow endpoint', async () => {
+    const original = fixture();
+    let saved: any;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url).includes('/api/admin/operation-groups'))
+          return new Response(
+            JSON.stringify([
+              {
+                groupCode: 'finance-approver',
+                displayName: 'Finance Approvers',
+                active: true,
+              },
+            ]),
+          );
+        if (init?.method === 'PUT') {
+          saved = JSON.parse(String(init.body));
+          return new Response('{}');
+        }
+        return new Response(JSON.stringify(saved || original));
+      }),
+    );
+    render(
+      <WorkflowDefinitionEditor
+        changeSetId="draft"
+        workflowId="one"
+        canEdit
+        onBack={vi.fn()}
+      />,
+    );
+    await screen.findByDisplayValue('Original');
+    const stage = screen.getByRole('group', { name: /^Stage 1 ·/ });
+    fireEvent.change(within(stage).getByLabelText('Stage type'), {
+      target: { value: 'approval' },
+    });
+    fireEvent.change(
+      within(stage).getByLabelText('Assigned user or FHIRPath'),
+      { target: { value: 'practitioner-abc' } },
+    );
+    fireEvent.change(within(stage).getByLabelText('Approve to stage'), {
+      target: { value: 'done' },
+    });
+    fireEvent.change(within(stage).getByLabelText('Reject to stage'), {
+      target: { value: 'done' },
+    });
+    await within(stage).findByRole('option', { name: 'Finance Approvers' });
+    fireEvent.change(within(stage).getByLabelText('Approval group'), {
+      target: { value: 'finance-approver' },
+    });
+    fireEvent.change(within(stage).getByLabelText('Deadline duration'), {
+      target: { value: 'P7D' },
+    });
+    fireEvent.change(within(stage).getByLabelText('On deadline'), {
+      target: { value: 'auto-reject' },
+    });
+    fireEvent.change(
+      within(stage).getByLabelText('Action to fire on deadline'),
+      {
+        target: { value: 'submit' },
+      },
+    );
+    fireEvent.click(within(stage).getByLabelText('Allow approver comments'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to change set' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'saved to the change set',
+    );
+    expect(saved.stage[0]).toMatchObject({
+      stageType: 'approval',
+      approvalConfig: {
+        assignedTo: { value: 'practitioner-abc' },
+        group: 'finance-approver',
+        toStage: 'done',
+        rejectStage: 'done',
+        deadlineDuration: 'P7D',
+        onDeadline: 'auto-reject',
+        onDeadlineActionId: 'submit',
+        allowComment: false,
+      },
+    });
+    expect(saved.stage[0].customStage).toEqual({ keep: 1 });
+  });
+  it('rejects incomplete writes on a non-selected stage', async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify(fixture())),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <WorkflowDefinitionEditor
+        changeSetId="draft"
+        workflowId="one"
+        canEdit
+        onBack={vi.fn()}
+      />,
+    );
+    await screen.findByDisplayValue('Original');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add write' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit stage: Done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to change set' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A target resource type is required',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it('saves transition related writes without changing conditional routes', async () => {
+    const original = fixture();
+    let saved: any;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          saved = JSON.parse(String(init.body));
+          return new Response('{}');
+        }
+        return new Response(JSON.stringify(saved || original));
+      }),
+    );
+    render(
+      <WorkflowDefinitionEditor
+        changeSetId="draft"
+        workflowId="one"
+        canEdit
+        onBack={vi.fn()}
+      />,
+    );
+    await screen.findByDisplayValue('Original');
+    const stage = screen.getByRole('group', { name: /^Stage 1 ·/ });
+    fireEvent.click(
+      within(stage).getAllByRole('button', { name: 'Add write' })[0],
+    );
+    fireEvent.change(within(stage).getByLabelText('Target resource type'), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(within(stage).getByRole('button', { name: 'Add mapping' }));
+    fireEvent.change(within(stage).getByLabelText('Target path 1'), {
+      target: { value: 'status' },
+    });
+    fireEvent.change(within(stage).getByLabelText('Source type 1'), {
+      target: { value: 'value' },
+    });
+    fireEvent.change(within(stage).getByLabelText('Literal value 1'), {
+      target: { value: 'final' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save to change set' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'saved to the change set',
+    );
+    expect(saved.stage[0].action[0].relatedWrites).toEqual([
+      {
+        resourceType: 'Observation',
+        operation: 'create',
+        mapping: [{ target: 'status', value: 'final' }],
+      },
+    ]);
+    expect(saved.stage[0].action[0].conditionalToStage).toEqual(
+      original.stage[0].action![0].conditionalToStage,
+    );
+    expect(saved.stage[0].action[0].customAction).toEqual({ keep: true });
+  });
+  it('edits related writes on the selected conditional branch and preserves route metadata', async () => {
+    const original = fixture();
+    let saved: any;
+    original.stage[0].action![0].conditionalToStage![0] = {
+      conditionQuery: 'Patient?active=true',
+      toStage: 'done',
+      fhirMutation: [{ mutationType: 'operation', expression: 'untouched' }],
+    };
+    Object.assign(original.stage[0].action![0].conditionalToStage![0], {
+      branchId: 'patient-active',
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          saved = JSON.parse(String(init.body));
+          return new Response('{}');
+        }
+        return new Response(JSON.stringify(saved || original));
+      }),
+    );
+    render(
+      <WorkflowDefinitionEditor
+        changeSetId="draft"
+        workflowId="one"
+        canEdit
+        onBack={vi.fn()}
+      />,
+    );
+    await screen.findByDisplayValue('Original');
+    const stage = screen.getByRole('group', { name: /^Stage 1 ·/ });
+    fireEvent.click(
+      within(stage).getByRole('button', { name: 'Add branch mutation' }),
+    );
+    fireEvent.change(within(stage).getByLabelText('Branch mutation 2'), {
+      target: { value: 'Patient.active = true' },
+    });
+    fireEvent.click(
+      within(stage).getByRole('button', { name: 'Add branch write' }),
+    );
+    fireEvent.change(within(stage).getByLabelText('Target resource type'), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(within(stage).getByRole('button', { name: 'Add mapping' }));
+    fireEvent.change(within(stage).getByLabelText('Target path 1'), {
+      target: { value: 'status' },
+    });
+    fireEvent.change(within(stage).getByLabelText('Source type 1'), {
+      target: { value: 'value' },
+    });
+    fireEvent.change(within(stage).getByLabelText('Literal value 1'), {
+      target: { value: 'final' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save to change set' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'saved to the change set',
+    );
+    expect(saved.stage[0].action[0].conditionalToStage[0]).toMatchObject({
+      branchId: 'patient-active',
+      fhirMutation: [
+        { mutationType: 'operation', expression: 'untouched' },
+        {
+          sequenceNumber: 1,
+          mutationType: 'fhirpath',
+          expression: 'Patient.active = true',
+        },
+      ],
+      relatedWrites: [
+        {
+          resourceType: 'Observation',
+          operation: 'create',
+          mapping: [{ target: 'status', value: 'final' }],
+        },
+      ],
+    });
+  });
   it('warns and keeps the local draft if the server restores a removed transition', async () => {
     const fetchMock = vi.fn(
       async () => new Response(JSON.stringify(fixture())),
@@ -805,7 +1109,12 @@ describe('WorkflowDefinitionEditor', () => {
       />,
     );
     await screen.findByDisplayValue('Original');
-    fireEvent.click(screen.getByRole('button', { name: 'Save to change set' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
+    fireEvent.submit(
+      screen
+        .getByRole('button', { name: 'Save to change set' })
+        .closest('form')!,
+    );
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Stage IDs must be unique',
     );

@@ -3,6 +3,22 @@ import { describe, expect, it, vi } from 'vitest';
 import WorkflowOverview from './WorkflowOverview';
 
 describe('WorkflowOverview', () => {
+  it('marks approval stages distinctly in the overview', () => {
+    render(
+      <WorkflowOverview
+        workflow={{
+          stage: [
+            { stageId: 'review', label: 'Review', stageType: 'approval' },
+          ],
+        }}
+        selectedStage={0}
+      />,
+    );
+    expect(screen.getByText('⏳ Review')).toBeInTheDocument();
+    expect(
+      screen.getByText('Approval gate · awaits approval decision'),
+    ).toBeInTheDocument();
+  });
   it('shows workflow stages and expandable transition evidence', () => {
     const select = vi.fn();
     render(

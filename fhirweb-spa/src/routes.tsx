@@ -37,6 +37,7 @@ import { isSMARTContext } from './services/fhir/smartClient';
 import AgentBuilderPage from './pages/AgentBuilderPage';
 import InformationPage from './pages/InformationPage';
 import DataAssetsPage from './pages/DataAssetsPage';
+import WorkflowApprovalsPage from './pages/WorkflowApprovalsPage';
 
 export const AgentBuilderRoute: React.FC<{ children?: React.ReactNode }> = ({
   children,
@@ -110,6 +111,16 @@ const AppRoutes: React.FC = () => {
 
           {/* Shared */}
           <Route path="/queue" element={<PatientQueuePage />} />
+          <Route
+            path="/my-approvals"
+            element={
+              isAuthenticated ? (
+                <WorkflowApprovalsPage />
+              ) : (
+                <Navigate to="/login" replace />
+              )
+            }
+          />
           <Route
             path="/data-assets"
             element={

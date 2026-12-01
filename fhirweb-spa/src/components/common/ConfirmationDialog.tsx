@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export interface ConfirmationDialogProps {
   title: string;
@@ -7,6 +7,7 @@ export interface ConfirmationDialogProps {
   cancelLabel?: string;
   tone?: 'primary' | 'danger';
   busy?: boolean;
+  requiredText?: string;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
@@ -18,11 +19,13 @@ const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
   cancelLabel = 'Cancel',
   tone = 'primary',
   busy = false,
+  requiredText,
   onConfirm,
   onCancel,
 }) => {
   const dialogRef = useRef<HTMLElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const [confirmation, setConfirmation] = useState('');
   const stateRef = useRef({ busy, onCancel });
   stateRef.current = { busy, onCancel };
 
@@ -39,7 +42,7 @@ const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
       } else if (event.key === 'Tab' && dialogRef.current) {
         const buttons = Array.from(
           dialogRef.current.querySelectorAll<HTMLButtonElement>(
-            'button:not(:disabled)',
+            'button:not(:disabled), input:not(:disabled)',
           ),
         );
         if (event.shiftKey && document.activeElement === buttons[0]) {
@@ -99,6 +102,18 @@ const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
             </p>
           </div>
         </div>
+        {requiredText !== undefined && (
+          <label className="mb-4 block text-sm font-medium text-slate-700">
+            Onboarding set name
+            <input
+              value={confirmation}
+              onChange={(event) => setConfirmation(event.target.value)}
+              disabled={busy}
+              autoComplete="off"
+              className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
+            />
+          </label>
+        )}
         <div className="flex justify-end gap-2">
           <button
             type="button"
@@ -111,7 +126,10 @@ const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
           </button>
           <button
             type="button"
-            disabled={busy}
+            disabled={
+              busy ||
+              (requiredText !== undefined && confirmation !== requiredText)
+            }
             onClick={() => void onConfirm()}
             className={`rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-60 ${tone === 'danger' ? 'bg-rose-700 hover:bg-rose-800' : 'bg-cyan-700 hover:bg-cyan-800'}`}
           >

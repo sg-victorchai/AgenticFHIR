@@ -76,6 +76,7 @@ export interface WorkflowAction {
   guard?: string | string[];
   prerequisite?: WorkflowPrerequisite[];
   conditionalToStage?: WorkflowConditionalRoute[];
+  relatedWrites?: WorkflowRelatedWrite[];
   fhirMutation?: WorkflowMutation[];
   navigationKey?: string;
   [key: string]: unknown;
@@ -102,6 +103,26 @@ export interface WorkflowConditionalRoute {
   conditionQuery?: string;
   toStage: string;
   fhirMutation?: WorkflowMutation[];
+  relatedWrites?: WorkflowRelatedWrite[];
+}
+
+export interface WorkflowRelatedWrite {
+  resourceType: string;
+  operation: string;
+  matchOn?: string;
+  operationScope?: 'type' | 'instance' | 'system';
+  instanceId?: string | { source?: string; value?: string };
+  mapping?: Array<{ target: string; source?: string; value?: unknown }>;
+}
+
+export interface WorkflowApprovalConfig {
+  assignedTo?: string;
+  group?: string;
+  toStage?: string;
+  rejectStage?: string;
+  deadlineDuration?: string;
+  onDeadline?: 'escalate' | 'auto-reject' | 'notify-only' | string;
+  escalateTo?: string;
 }
 
 export interface WorkflowStage {
@@ -111,6 +132,8 @@ export interface WorkflowStage {
   optional?: boolean;
   description?: string;
   stageExpression?: string;
+  stageType?: 'standard' | 'approval' | string;
+  approvalConfig?: WorkflowApprovalConfig;
   uiHint?: { icon?: string; terminal?: boolean; [key: string]: unknown };
   action?: WorkflowAction[];
 }
@@ -174,9 +197,15 @@ export interface EventTrigger {
   scopeExtractor: string;
   suppressionWindow: string;
   consolidate: string;
-  actionType: 'rest-hook' | 'persona-mission' | 'email';
+  actionType: 'rest-hook' | 'persona-mission' | 'email' | 'fhir-write';
   actionConfig: Record<string, unknown>;
   enabled: boolean;
+}
+
+export interface FhirWritePreview {
+  targetType?: string;
+  operation?: string;
+  body: Record<string, unknown>;
 }
 
 export interface SubscriptionTopicSummary {
@@ -300,6 +329,205 @@ export interface TriggerPersona {
   tenantOwned?: boolean;
 }
 
+export interface OperationGroupSummary {
+  groupCode: string;
+  displayName: string;
+  description?: string | null;
+  active: boolean;
+  createdAt?: string;
+}
+
+export interface OperationGroupMember {
+  groupCode: string;
+  userId: string;
+  effectiveStart?: string;
+  effectiveEnd?: string | null;
+  revokedAt?: string | null;
+  grantedBy?: string | null;
+}
+
+export interface WorkflowApprovalInstance {
+  resourceType: 'WorkflowInstance';
+  id: string;
+  subject?: { reference?: string; display?: string };
+  subjectReference?: { reference?: string; display?: string };
+  definition?: { reference?: string; display?: string };
+  currentStage?: string;
+  pendingApproval?: {
+    stageId?: string;
+    assignedTo?: string;
+    group?: string;
+    requestedAt?: string;
+    requestedBy?: string;
+    deadline?: string;
+    comment?: string;
+  };
+  approvalHistory?: Array<Record<string, unknown>>;
+}
+
+interface FhirBundle {
+  resourceType?: 'Bundle';
+  entry?: Array<{ resource?: WorkflowApprovalInstance }>;
+  link?: Array<{ relation?: string; url?: string }>;
+}
+
+const approvalSandboxHeaders = (sandboxId?: string): Record<string, string> =>
+  sandboxId ? { 'X-Sandbox-ID': sandboxId, 'X-Sandbox-Via': 'PORTAL' } : {};
+
+export const listMyPendingWorkflowApprovals = async (sandboxId?: string) => {
+  const [capabilities, groups] = await Promise.all([
+    getServiceCapabilities(),
+    listMyOperationGroups(),
+  ]);
+  const queries: string[][] = [];
+  if (capabilities.userId) queries.push(['assigned-to', capabilities.userId]);
+  for (const group of groups) queries.push(['assigned-group', group.groupCode]);
+  if (!queries.length) return [] as WorkflowApprovalInstance[];
+  const bundles = await Promise.all(
+    queries.map(([parameter, value]) => {
+      const params = new URLSearchParams({
+        [parameter]: value,
+        'pending-approval': 'true',
+        _count: '100',
+      });
+      return request<FhirBundle>(`/fhir/r5/WorkflowInstance?${params}`, {
+        headers: approvalSandboxHeaders(sandboxId),
+      });
+    }),
+  );
+  const instances = bundles.flatMap((bundle) =>
+    (bundle.entry || []).flatMap((entry) =>
+      entry.resource ? [entry.resource] : [],
+    ),
+  );
+  return [
+    ...new Map(
+      instances.filter((item) => item.id).map((item) => [item.id, item]),
+    ).values(),
+  ];
+};
+
+export const getWorkflowApprovalInstance = (
+  instanceId: string,
+  sandboxId?: string,
+) =>
+  request<WorkflowApprovalInstance>(
+    `/fhir/r5/WorkflowInstance/${encodeURIComponent(instanceId)}`,
+    { headers: approvalSandboxHeaders(sandboxId) },
+  );
+
+export const decideWorkflowApproval = (
+  instanceId: string,
+  decision: 'approve' | 'reject',
+  comment?: string,
+  sandboxId?: string,
+) =>
+  request<WorkflowApprovalInstance>(
+    `/fhir/r5/WorkflowInstance/${encodeURIComponent(instanceId)}/$${decision}`,
+    {
+      method: 'POST',
+      headers: approvalSandboxHeaders(sandboxId),
+      body: JSON.stringify({
+        resourceType: 'Parameters',
+        parameter: comment?.trim()
+          ? [{ name: 'comment', valueString: comment.trim() }]
+          : [],
+      }),
+    },
+  );
+
+export const reassignWorkflowApproval = (
+  instanceId: string,
+  newAssignee: string,
+  comment?: string,
+  sandboxId?: string,
+) =>
+  request<WorkflowApprovalInstance>(
+    `/fhir/r5/WorkflowInstance/${encodeURIComponent(instanceId)}/$reassign`,
+    {
+      method: 'POST',
+      headers: approvalSandboxHeaders(sandboxId),
+      body: JSON.stringify({
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'newAssignee', valueString: newAssignee.trim() },
+          ...(comment?.trim()
+            ? [{ name: 'comment', valueString: comment.trim() }]
+            : []),
+        ],
+      }),
+    },
+  );
+
+export const listOperationGroups = (activeOnly = true) =>
+  request<OperationGroupSummary[]>(
+    `/api/admin/operation-groups?${new URLSearchParams({ activeOnly: String(activeOnly) })}`,
+  );
+
+export const createOperationGroup = (
+  group: Pick<OperationGroupSummary, 'groupCode' | 'displayName'> & {
+    description?: string;
+  },
+) =>
+  request<OperationGroupSummary>('/api/admin/operation-groups', {
+    method: 'POST',
+    body: JSON.stringify(group),
+  });
+
+export const updateOperationGroup = (
+  groupCode: string,
+  updates: Pick<OperationGroupSummary, 'displayName'> & {
+    description?: string;
+  },
+) =>
+  request<OperationGroupSummary>(
+    `/api/admin/operation-groups/${encodeURIComponent(groupCode)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ groupCode, ...updates }),
+    },
+  );
+
+export const deactivateOperationGroup = (groupCode: string) =>
+  request<void>(
+    `/api/admin/operation-groups/${encodeURIComponent(groupCode)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+
+export const listOperationGroupMembers = (groupCode: string) =>
+  request<OperationGroupMember[]>(
+    `/api/admin/operation-groups/${encodeURIComponent(groupCode)}/members`,
+  );
+
+export const addOperationGroupMember = (
+  groupCode: string,
+  userId: string,
+  effectiveEnd?: string,
+) =>
+  request<OperationGroupMember>(
+    `/api/admin/operation-groups/${encodeURIComponent(groupCode)}/members`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        userId,
+        ...(effectiveEnd ? { effectiveEnd } : {}),
+      }),
+    },
+  );
+
+export const removeOperationGroupMember = (groupCode: string, userId: string) =>
+  request<void>(
+    `/api/admin/operation-groups/${encodeURIComponent(groupCode)}/members/${encodeURIComponent(userId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+
+export const listMyOperationGroups = () =>
+  request<OperationGroupSummary[]>('/api/admin/me/operation-groups');
+
 export const listTriggerPersonas = () =>
   request<TriggerPersona[]>('/api/admin/personas');
 
@@ -319,7 +547,14 @@ export const getDataSource = (resourceType: string, changeSetId?: string) =>
 export const listDataSources = () =>
   request<DataSource[]>('/api/admin/data-sources');
 export const getServiceCapabilities = () =>
-  request<{ canWriteAllTenants: boolean }>('/api/admin/me/capabilities');
+  request<{
+    userId?: string | null;
+    tenantId?: string;
+    roles?: string[];
+    canWriteLive?: boolean;
+    canWriteAllTenants: boolean;
+    canReview?: boolean;
+  }>('/api/admin/me/capabilities');
 export const saveDataSource = (
   resourceType: string,
   changeSetId: string,
@@ -515,6 +750,26 @@ export const replaceEventTrigger = (
       body: JSON.stringify(trigger),
     },
   );
+
+export const previewEventTrigger = (
+  trigger: EventTrigger,
+  resource: Record<string, unknown>,
+) =>
+  request<FhirWritePreview>('/api/admin/event-triggers/$preview', {
+    method: 'POST',
+    body: JSON.stringify({
+      trigger: {
+        ...trigger,
+        actionConfig: {
+          ...trigger.actionConfig,
+          targetType:
+            trigger.actionConfig.targetType ||
+            trigger.actionConfig.resourceType,
+        },
+      },
+      resource,
+    }),
+  });
 
 export const deleteEventTrigger = (triggerId: string, changeSetId?: string) =>
   request<void>(`/api/admin/event-triggers/${encodeURIComponent(triggerId)}`, {

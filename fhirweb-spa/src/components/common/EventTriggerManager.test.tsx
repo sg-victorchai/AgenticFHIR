@@ -12,6 +12,7 @@ import {
   createEventTrigger,
   listEventTriggers,
   listTriggerPersonas,
+  previewEventTrigger,
   replaceEventTrigger,
   saveSubscriptionTopic,
   validateSubscriptionTopic,
@@ -34,6 +35,7 @@ vi.mock('../../services/configuredAssetsService', () => ({
     .fn()
     .mockResolvedValue({ valid: true, problems: [] }),
   replaceEventTrigger: vi.fn(),
+  previewEventTrigger: vi.fn(),
 }));
 
 afterEach(() => {
@@ -42,6 +44,177 @@ afterEach(() => {
 });
 
 describe('EventTriggerManager', () => {
+  it('previews a FHIR-write mapping without saving and shows the returned body', async () => {
+    vi.mocked(listEventTriggers).mockResolvedValue([]);
+    vi.mocked(previewEventTrigger).mockResolvedValue({
+      targetType: 'Observation',
+      operation: 'create',
+      body: { resourceType: 'Observation', status: 'final' },
+    });
+    render(
+      <EventTriggerManager
+        resourceType="Encounter"
+        changeSetId="draft-1"
+        onChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Add Trigger/ }));
+    const form = screen.getByRole('form', { name: 'Add event trigger' });
+    fireEvent.change(within(form).getByLabelText('Trigger ID'), {
+      target: { value: 'preview-only' },
+    });
+    fireEvent.change(within(form).getByLabelText('Topic'), {
+      target: { value: 'encounter-arrived' },
+    });
+    fireEvent.change(within(form).getByLabelText('Action type'), {
+      target: { value: 'fhir-write' },
+    });
+    fireEvent.change(within(form).getByLabelText('Target resource type'), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.change(
+      within(form).getByLabelText('Sample triggering resource'),
+      { target: { value: '{"resourceType":"Encounter","status":"finished"}' } },
+    );
+    fireEvent.click(
+      within(form).getByRole('button', { name: 'Preview mapped write' }),
+    );
+    expect(await within(form).findByRole('status')).toHaveTextContent(
+      'Observation',
+    );
+    expect(within(form).getByRole('status')).toHaveTextContent(
+      '"status": "final"',
+    );
+    expect(previewEventTrigger).toHaveBeenCalledWith(
+      expect.objectContaining({ actionType: 'fhir-write' }),
+      { resourceType: 'Encounter', status: 'finished' },
+    );
+    expect(createEventTrigger).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid sample JSON without calling the preview endpoint', async () => {
+    vi.mocked(listEventTriggers).mockResolvedValue([]);
+    render(
+      <EventTriggerManager
+        resourceType="Encounter"
+        changeSetId="draft-1"
+        onChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Add Trigger/ }));
+    const form = screen.getByRole('form', { name: 'Add event trigger' });
+    fireEvent.change(within(form).getByLabelText('Action type'), {
+      target: { value: 'fhir-write' },
+    });
+    fireEvent.change(
+      within(form).getByLabelText('Sample triggering resource'),
+      { target: { value: '{invalid' } },
+    );
+    fireEvent.click(
+      within(form).getByRole('button', { name: 'Preview mapped write' }),
+    );
+    expect(await within(form).findByRole('alert')).toHaveTextContent(
+      'valid JSON',
+    );
+    expect(previewEventTrigger).not.toHaveBeenCalled();
+  });
+  it('creates a sandbox FHIR-write trigger with ordered mappings', async () => {
+    vi.mocked(listEventTriggers).mockResolvedValue([]);
+    vi.mocked(createEventTrigger).mockResolvedValue({} as never);
+    render(
+      <EventTriggerManager
+        resourceType="Encounter"
+        changeSetId="draft-1"
+        onChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Add Trigger/ }));
+    const form = screen.getByRole('form', { name: 'Add event trigger' });
+    fireEvent.change(within(form).getByLabelText('Trigger ID'), {
+      target: { value: 'write-target' },
+    });
+    fireEvent.change(within(form).getByLabelText('Topic'), {
+      target: { value: 'encounter-arrived' },
+    });
+    fireEvent.change(within(form).getByLabelText('Action type'), {
+      target: { value: 'fhir-write' },
+    });
+    fireEvent.change(within(form).getByLabelText('Target resource type'), {
+      target: { value: 'Observation' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add mapping' }));
+    fireEvent.change(within(form).getByLabelText('Target path 1'), {
+      target: { value: 'status' },
+    });
+    fireEvent.change(within(form).getByLabelText('Source type 1'), {
+      target: { value: 'value' },
+    });
+    fireEvent.change(within(form).getByLabelText('Literal value 1'), {
+      target: { value: 'final' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save Trigger' }));
+    await waitFor(() =>
+      expect(createEventTrigger).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actionType: 'fhir-write',
+          actionConfig: {
+            resourceType: 'Observation',
+            operation: 'create',
+            mapping: [{ target: 'status', value: 'final' }],
+          },
+        }),
+        'draft-1',
+      ),
+    );
+  });
+
+  it('preserves existing FHIR-write literal types and extra configuration', async () => {
+    vi.mocked(listEventTriggers).mockResolvedValue([
+      {
+        triggerId: 'old-write',
+        topicRef: 'encounter-arrived',
+        resourceType: 'Encounter',
+        scopeExtractor: 'subject.reference',
+        suppressionWindow: 'PT0S',
+        consolidate: 'last',
+        enabled: true,
+        actionType: 'fhir-write',
+        actionConfig: {
+          resourceType: 'Observation',
+          operation: 'create',
+          custom: true,
+          mapping: [{ target: 'active', value: true }],
+        },
+      },
+    ]);
+    vi.mocked(replaceEventTrigger).mockResolvedValue({} as never);
+    render(
+      <EventTriggerManager
+        resourceType="Encounter"
+        changeSetId="draft-1"
+        onChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const form = screen.getByRole('form', { name: 'Edit event trigger' });
+    expect(within(form).getByText(/Existing literal/)).toHaveTextContent(
+      'true',
+    );
+    fireEvent.click(within(form).getByRole('button', { name: 'Save Trigger' }));
+    await waitFor(() =>
+      expect(replaceEventTrigger).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actionConfig: {
+            resourceType: 'Observation',
+            operation: 'create',
+            custom: true,
+            mapping: [{ target: 'active', value: true }],
+          },
+        }),
+        'draft-1',
+      ),
+    );
+  });
   it('validates and saves a receipt topic in the selected sandbox', async () => {
     vi.mocked(listEventTriggers).mockResolvedValue([]);
     render(

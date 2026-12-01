@@ -118,6 +118,13 @@ const Header: React.FC = () => {
                           Events
                         </Link>
                         <Link
+                          to="/my-approvals"
+                          onClick={() => setMoreMenuOpen(false)}
+                          className="block px-4 py-2 text-sm text-white hover:bg-blue-800"
+                        >
+                          My Approvals
+                        </Link>
+                        <Link
                           to="/webhooks"
                           onClick={() => setMoreMenuOpen(false)}
                           className="block px-4 py-2 text-sm text-white hover:bg-blue-800"
@@ -235,6 +242,16 @@ const Header: React.FC = () => {
                               className="block px-6 py-2 text-sm text-white hover:bg-blue-800"
                             >
                               Events
+                            </Link>
+                            <Link
+                              to="/my-approvals"
+                              onClick={() => {
+                                setMenuOpen(false);
+                                setMoreMenuOpen(false);
+                              }}
+                              className="block px-6 py-2 text-sm text-white hover:bg-blue-800"
+                            >
+                              My Approvals
                             </Link>
                             <Link
                               to="/webhooks"

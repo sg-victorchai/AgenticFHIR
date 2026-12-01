@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import {
   AssetBusinessRule,
   ConfiguredAsset,
@@ -24,11 +24,19 @@ export default function DraftAssetDetail({
   changeSetId,
   onBack,
   onOpenChangeSet,
+  businessLogicProgress,
+  eventsProgress,
+  onConfigurationChanged,
+  onOpenWorkflows,
 }: {
   asset: ConfiguredAsset;
   changeSetId: string;
   onBack: () => void;
   onOpenChangeSet: () => void;
+  businessLogicProgress?: ReactNode;
+  eventsProgress?: ReactNode;
+  onConfigurationChanged?: () => void;
+  onOpenWorkflows?: () => void;
 }) {
   const [tab, setTab] = useState<
     | 'definition'
@@ -41,6 +49,7 @@ export default function DraftAssetDetail({
   >('definition');
   const [rules, setRules] = useState<AssetBusinessRule[]>([]);
   const [error, setError] = useState('');
+  const [rulesLoading, setRulesLoading] = useState(true);
   const [definitionError, setDefinitionError] = useState('');
   const [changeSetItems, setChangeSetItems] = useState<ChangeSetItem[]>([]);
   const [revision, setRevision] = useState(0);
@@ -69,17 +78,23 @@ export default function DraftAssetDetail({
   useEffect(() => {
     let active = true;
     setError('');
+    setRulesLoading(true);
     void getAssetBusinessRules(asset.resourceType, changeSetId).then(
       (result) => {
-        if (active) setRules(result);
+        if (active) {
+          setRules(result);
+          setRulesLoading(false);
+        }
       },
       (failure: unknown) => {
-        if (active)
+        if (active) {
           setError(
             failure instanceof Error
               ? failure.message
               : 'Unable to load rules.',
           );
+          setRulesLoading(false);
+        }
       },
     );
     return () => {
@@ -376,13 +391,18 @@ export default function DraftAssetDetail({
           )}
         </section>
       )}
+      {(tab === 'rules' || tab === 'workflow') && businessLogicProgress}
+      {tab === 'events' && eventsProgress}
       {tab === 'rules' && (
         <BusinessRuleManager
           resourceType={asset.resourceType}
           rules={rules}
           changeSetId={changeSetId}
           canManage
-          onChanged={() => setRevision((value) => value + 1)}
+          onChanged={() => {
+            setRevision((value) => value + 1);
+            onConfigurationChanged?.();
+          }}
         />
       )}
       {tab === 'events' && (
@@ -390,13 +410,25 @@ export default function DraftAssetDetail({
           resourceType={asset.resourceType}
           changeSetId={changeSetId}
           canManage
-          onChanged={() => setRevision((value) => value + 1)}
+          onChanged={() => {
+            setRevision((value) => value + 1);
+            onConfigurationChanged?.();
+          }}
         />
       )}
       {tab === 'workflow' && (
         <DraftWorkflowPanel
           resourceType={asset.resourceType}
           changeSetId={changeSetId}
+          onChanged={() => {
+            setRevision((value) => value + 1);
+            onConfigurationChanged?.();
+          }}
+          onOpenRules={() => setTab('rules')}
+          onOpenWorkflows={onOpenWorkflows}
+          rules={rules}
+          rulesError={error}
+          rulesLoading={rulesLoading}
         />
       )}
       {tab === 'source' && (

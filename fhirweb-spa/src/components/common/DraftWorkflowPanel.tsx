@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import {
   assignConfiguredAssetWorkflow,
   listSandboxWorkflowDefinitions,
+  type AssetBusinessRule,
   type WorkflowDefinition,
 } from '../../services/configuredAssetsService';
 import {
   getServiceChangeSet,
   type ServiceChangeSet,
 } from '../../services/serviceChangeSetService';
+import WorkflowOverview from './WorkflowOverview';
 
 function draftAssignment(
   changeSet: ServiceChangeSet,
@@ -48,9 +50,21 @@ function draftAssignment(
 export default function DraftWorkflowPanel({
   resourceType,
   changeSetId,
+  onChanged,
+  onOpenRules,
+  onOpenWorkflows,
+  rules,
+  rulesError,
+  rulesLoading,
 }: {
   resourceType: string;
   changeSetId: string;
+  onChanged?: () => void;
+  onOpenRules?: () => void;
+  onOpenWorkflows?: () => void;
+  rules?: AssetBusinessRule[];
+  rulesError?: string;
+  rulesLoading?: boolean;
 }) {
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
   const [assignment, setAssignment] = useState<string | null | undefined>(
@@ -61,12 +75,14 @@ export default function DraftWorkflowPanel({
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const generation = useRef(0);
 
   useEffect(() => {
     const current = ++generation.current;
     setAssignment(undefined);
     setSelected('');
+    setDetailsOpen(false);
     setWorkflows([]);
     setError('');
     setNotice('');
@@ -120,6 +136,7 @@ export default function DraftWorkflowPanel({
       }
       setAssignment(identifier);
       setNotice('Workflow assignment saved to the sandbox.');
+      onChanged?.();
     } catch (failure) {
       if (generation.current === current) {
         if (submitted) setAssignment(undefined);
@@ -139,15 +156,68 @@ export default function DraftWorkflowPanel({
   const assignedWorkflow = workflows.find((workflow) =>
     workflow.identifier?.some((identifier) => identifier.value === assignment),
   );
+  const bootstrap = rules?.find(
+    (rule) => rule.pluginId === 'workflow-bootstrap' && rule.enabled,
+  );
+  const initialStages = bootstrap?.properties?.['conditional-initial-stages'];
+  const mappings = Array.isArray(initialStages)
+    ? initialStages.filter(
+        (entry): entry is { condition: string; stage: string } =>
+          !!entry &&
+          typeof entry === 'object' &&
+          typeof entry.condition === 'string' &&
+          typeof entry.stage === 'string',
+      )
+    : [];
 
   return (
     <section className="space-y-4">
       <h3 className="font-semibold">Workflow</h3>
-      <p className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm">
-        A workflow assignment alone does not install all lifecycle plugins.
-        Verify the initial stage, instance creation and transition guard before
-        use.
-      </p>
+      <section
+        aria-label="Workflow setup checklist"
+        className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm"
+      >
+        <h4 className="font-semibold">Before using this workflow</h4>
+        <p className="mt-1">
+          Assignment links the resource to a workflow definition through a
+          bootstrap rule. Review the initial-stage settings and other lifecycle
+          rules separately before promotion.
+        </p>
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          <li>
+            Initial stage: check how a new {resourceType} selects its starting
+            stage.
+          </li>
+          <li>
+            Instance creation: check that a workflow instance is created for the
+            resource.
+          </li>
+          <li>Transition guard: check that stage changes are validated.</li>
+        </ul>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+          {onOpenRules && (
+            <button
+              type="button"
+              onClick={onOpenRules}
+              className="font-medium text-cyan-800 underline"
+            >
+              Review business rules
+            </button>
+          )}
+          {onOpenWorkflows && (
+            <button
+              type="button"
+              onClick={onOpenWorkflows}
+              className="font-medium text-cyan-800 underline"
+            >
+              Open workflows &amp; templates
+            </button>
+          )}
+        </div>
+        <p className="mt-2 text-xs text-amber-900">
+          These checks are not verified automatically here.
+        </p>
+      </section>
       {error && (
         <p role="alert" className="whitespace-pre-wrap text-sm text-rose-700">
           {error}
@@ -193,6 +263,111 @@ export default function DraftWorkflowPanel({
             </div>
           </dl>
         )}
+        {assignment &&
+          (assignedWorkflow ? (
+            <div className="mt-3 space-y-3">
+              <p className="text-sm text-slate-600">
+                {assignedWorkflow.stage?.length ?? 0} stages
+              </p>
+              {assignedWorkflow.stage?.some((stage) =>
+                stage.action?.some(
+                  (action) => action.actionType?.toLowerCase() === 'transition',
+                ),
+              ) && (
+                <div>
+                  <p className="text-xs font-semibold uppercase text-slate-500">
+                    Transitions
+                  </p>
+                  <ul className="mt-1 space-y-1 text-sm text-slate-700">
+                    {assignedWorkflow.stage.flatMap((stage) =>
+                      (stage.action ?? [])
+                        .filter(
+                          (action) =>
+                            action.actionType?.toLowerCase() === 'transition',
+                        )
+                        .flatMap((action, index) => [
+                          ...(action.toStage
+                            ? [
+                                <li
+                                  key={`${stage.stageId}-${index}-default`}
+                                  className="break-words font-mono"
+                                >
+                                  {stage.stageId} → {action.toStage}
+                                </li>,
+                              ]
+                            : []),
+                          ...(action.conditionalToStage ?? []).map(
+                            (route, routeIndex) => (
+                              <li
+                                key={`${stage.stageId}-${index}-${routeIndex}`}
+                                className="break-words"
+                              >
+                                <span className="font-medium">
+                                  Conditional:
+                                </span>{' '}
+                                {stage.stageId} → {route.toStage}
+                                {route.conditionQuery
+                                  ? ` · ${route.conditionQuery}`
+                                  : ''}
+                              </li>
+                            ),
+                          ),
+                        ]),
+                    )}
+                  </ul>
+                </div>
+              )}
+              <div className="border-t border-slate-100 pt-2">
+                <p className="text-xs font-semibold uppercase text-slate-500">
+                  Initial stage for {resourceType}
+                </p>
+                {rulesLoading ? (
+                  <p className="mt-1 text-sm text-slate-600">
+                    Loading business rules...
+                  </p>
+                ) : rulesError || !rules ? (
+                  <p className="mt-1 text-sm text-amber-800">
+                    Initial-stage rules are unavailable.
+                  </p>
+                ) : mappings.length ? (
+                  <ul className="mt-1 space-y-1 text-sm text-slate-700">
+                    {mappings.map((mapping, index) => (
+                      <li key={index} className="break-words">
+                        <code>{mapping.condition}</code> →{' '}
+                        <strong>{mapping.stage}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-sm text-slate-600">
+                    No conditional initial-stage mappings found in the loaded
+                    rules. Review the business rules for other configuration.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((open) => !open)}
+                className="rounded border border-slate-300 px-3 py-2 text-sm text-cyan-800"
+              >
+                {detailsOpen ? 'Hide definition' : 'View workflow definition'}
+              </button>
+              {detailsOpen && (
+                <div className="border-t border-slate-200 pt-4">
+                  <WorkflowOverview
+                    workflow={{ ...assignedWorkflow }}
+                    selectedStage={0}
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-amber-800">
+              The assigned workflow definition is not available in this sandbox.
+              Check the identifier or open workflows &amp; templates.
+            </p>
+          ))}
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm">

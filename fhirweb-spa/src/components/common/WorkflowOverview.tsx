@@ -70,9 +70,10 @@ export default function WorkflowOverview({
                   aria-pressed={selectedStage === index}
                   aria-label={`Edit stage: ${text(stage.label) || text(stage.stageId) || `Stage ${index + 1}`}`}
                   onClick={() => onSelectStage(index)}
-                  className={`flex w-full items-center justify-between gap-3 rounded border px-3 py-2 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 ${selectedStage === index ? 'border-cyan-700 bg-cyan-50 text-cyan-950' : 'border-slate-300 bg-white text-slate-900 hover:border-cyan-700 hover:bg-cyan-50'}`}
+                  className={`flex w-full items-center justify-between gap-3 rounded border px-3 py-2 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 ${stage.stageType === 'approval' ? 'border-amber-400 bg-amber-50 text-amber-950' : selectedStage === index ? 'border-cyan-700 bg-cyan-50 text-cyan-950' : 'border-slate-300 bg-white text-slate-900 hover:border-cyan-700 hover:bg-cyan-50'}`}
                 >
                   <span className="min-w-0 break-words font-semibold">
+                    {stage.stageType === 'approval' ? '⏳ ' : ''}
                     {text(stage.label) ||
                       text(stage.stageId) ||
                       `Stage ${index + 1}`}
@@ -86,10 +87,16 @@ export default function WorkflowOverview({
                 </button>
               ) : (
                 <h4 className="font-semibold">
+                  {stage.stageType === 'approval' ? '⏳ ' : ''}
                   {text(stage.label) ||
                     text(stage.stageId) ||
                     `Stage ${index + 1}`}
                 </h4>
+              )}
+              {stage.stageType === 'approval' && (
+                <p className="mt-1 text-xs font-medium text-amber-800">
+                  Approval gate · awaits approval decision
+                </p>
               )}
               <p className="break-words font-mono text-xs text-slate-500">
                 {text(stage.stageId)}

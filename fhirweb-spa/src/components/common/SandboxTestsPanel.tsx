@@ -10,6 +10,44 @@ import {
 import SandboxTestCaseDetails from './SandboxTestCaseDetails';
 import SandboxRunDetails from './SandboxRunDetails';
 
+function approvalAction(test: SandboxTestCase): boolean {
+  const { method, path, body } = test.request;
+  if (
+    method.toUpperCase() !== 'POST' ||
+    !/\/WorkflowInstance\/[^/?]+\/\$(approve|reject|reassign|transition)(?:\?|$)/i.test(
+      path,
+    )
+  )
+    return false;
+  if (/\/\$(approve|reject|reassign)(?:\?|$)/i.test(path)) return true;
+  const query = path.split('?')[1];
+  const action = query ? new URLSearchParams(query).get('actionId') : null;
+  if (
+    action &&
+    ['$approve', '$reject', '$reassign'].includes(action.toLowerCase())
+  )
+    return true;
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    !('parameter' in body) ||
+    !Array.isArray(body.parameter)
+  )
+    return false;
+  return body.parameter.some(
+    (parameter: unknown) =>
+      !!parameter &&
+      typeof parameter === 'object' &&
+      'name' in parameter &&
+      parameter.name === 'actionId' &&
+      'valueString' in parameter &&
+      typeof parameter.valueString === 'string' &&
+      ['$approve', '$reject', '$reassign'].includes(
+        parameter.valueString.toLowerCase(),
+      ),
+  );
+}
+
 export default function SandboxTestsPanel({
   changeSetId,
   canEdit,
@@ -241,6 +279,11 @@ export default function SandboxTestsPanel({
       )}
       <div>
         <h4 className="font-medium">Test cases</h4>
+        <p className="mt-1 text-xs text-slate-600">
+          Approval action identifies an explicit approval, rejection, or
+          reassignment request. Other cases may involve a workflow but do not
+          identify a human approval action.
+        </p>
         {tests.length ? (
           <ul className="divide-y divide-slate-200">
             {tests.map((test) => {
@@ -248,12 +291,28 @@ export default function SandboxTestsPanel({
                 (result) => result.testId === test.testId,
               );
               const runId = latest?.runId || test.lastRunId;
+              const time =
+                test.lastRunAt && (!latest || latest.runId === test.lastRunId)
+                  ? new Date(test.lastRunAt)
+                  : null;
               return (
                 <li key={test.testId} className="py-2 text-sm">
                   <details>
                     <summary className="cursor-pointer">
                       <strong>{test.testId}</strong> ·{' '}
                       {latest?.result || test.lastResult || 'Not run'}
+                      {approvalAction(test) && (
+                        <span className="ml-2 font-medium text-amber-800">
+                          Approval action
+                        </span>
+                      )}
+                      <span className="ml-2 text-slate-600">
+                        {time && !Number.isNaN(time.getTime())
+                          ? `${latest || test.lastResult ? 'Last run' : 'Previous run'}: ${time.toLocaleString()}`
+                          : latest || test.lastResult
+                            ? 'Last run: time unavailable'
+                            : 'Not run yet'}
+                      </span>
                     </summary>
                     <SandboxTestCaseDetails
                       test={latest ? { ...test, lastDetail: latest } : test}

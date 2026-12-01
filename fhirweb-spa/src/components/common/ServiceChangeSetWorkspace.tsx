@@ -4,7 +4,9 @@ import EmailTemplateManager from './EmailTemplateManager';
 import ItemHistory from './ItemHistory';
 import WorkflowsList from './WorkflowsList';
 import WorkflowDefinitionEditor from './WorkflowDefinitionEditor';
+import OperationGroupsManager from './OperationGroupsManager';
 import ConfirmationDialog from './ConfirmationDialog';
+import OnboardingResourceProgress from './OnboardingResourceProgress';
 import SandboxDataBrowser from './SandboxDataBrowser';
 import SandboxRequestConsole from './SandboxRequestConsole';
 import SandboxSeedManager from './SandboxSeedManager';
@@ -199,17 +201,22 @@ const changeItemName = (
 
 export default function ServiceChangeSetWorkspace({
   initialId,
+  initialSection = 'overview',
   onBack,
+  onOpenSession,
 }: {
   initialId?: string;
+  initialSection?: 'overview' | 'test-data' | 'tests' | 'review';
   onBack: () => void;
+  onOpenSession?: (id: string) => void;
 }) {
   const [selectedId, setSelectedId] = useState(initialId || '');
   const [sets, setSets] = useState<ServiceChangeSet[]>([]);
   const [current, setCurrent] = useState<ServiceChangeSet | null>(null);
-  const [sessionStages, setSessionStages] = useState<
-    NonNullable<Awaited<ReturnType<typeof getOnboardingSession>>['stages']>
-  >([]);
+  const [linkedSession, setLinkedSession] = useState<Awaited<
+    ReturnType<typeof getOnboardingSession>
+  > | null>(null);
+  const [sessionLoadError, setSessionLoadError] = useState(false);
   const [etag, setEtag] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -222,6 +229,7 @@ export default function ServiceChangeSetWorkspace({
     key: string;
   } | null>(null);
   const [showWorkflows, setShowWorkflows] = useState(false);
+  const [showOperationGroups, setShowOperationGroups] = useState(false);
   const [showSandboxData, setShowSandboxData] = useState(false);
   const [showConsole, setShowConsole] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -230,6 +238,11 @@ export default function ServiceChangeSetWorkspace({
   const [sandboxRevision, setSandboxRevision] = useState(0);
   const [workflowId, setWorkflowId] = useState<string | null>(null);
   const [workflowDirty, setWorkflowDirty] = useState(false);
+  const [discardTarget, setDiscardTarget] = useState<{
+    id: string;
+    name: string;
+    etag: string;
+  } | null>(null);
   const [pendingWorkflowNavigation, setPendingWorkflowNavigation] = useState<
     (() => void) | null
   >(null);
@@ -239,104 +252,32 @@ export default function ServiceChangeSetWorkspace({
   };
   const [sessionNames, setSessionNames] = useState<Record<string, string>>({});
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [detailSection, setDetailSection] = useState('overview');
+  const [detailSection, setDetailSection] = useState<string>(initialSection);
   const [draftResourceType, setDraftResourceType] = useState<string | null>(
     null,
   );
 
-  const resourceConfigItems =
-    current?.items?.filter(
-      (item) => item.type === 'RESOURCE_CONFIG' && item.action !== 'DELETE',
-    ) || [];
-  const itemContent = (item: NonNullable<ServiceChangeSet['items']>[number]) =>
-    item.proposedContent ?? item.promotedContent ?? item.previousContent;
-  const contentTargetsResource = (
-    item: NonNullable<ServiceChangeSet['items']>[number],
-    resourceType: string,
-  ) => {
-    const content = itemContent(item);
-    const value =
-      content && typeof content === 'object'
-        ? (content as Record<string, unknown>)
-        : {};
-    const names = [
-      item.key,
-      value.resourceType,
-      value.type,
-      value.name,
-      value.base,
-    ].flatMap((entry) =>
-      Array.isArray(entry) ? entry : entry === undefined ? [] : [entry],
-    );
-    return names.some(
-      (entry) =>
-        typeof entry === 'string' &&
-        (entry === resourceType ||
-          entry.endsWith(`/StructureDefinition/${resourceType}`) ||
-          entry.endsWith(`/SearchParameter/${resourceType}`) ||
-          entry.includes(`/SearchParameter/${resourceType}-`) ||
-          entry.includes(`/${resourceType}-`)),
-    );
-  };
-  const sessionStage = (stage: number) =>
-    sessionStages.find((entry) => entry.stage === stage);
-  const setStage = (stage: number) =>
-    current?.stages?.find((entry) => entry.stage === stage);
-  const hasModelDraftEvidence =
-    resourceConfigItems.length > 0 &&
-    resourceConfigItems.every((resource) =>
-      current?.items?.some(
-        (item) =>
-          item.type === 'CONFORMANCE' &&
-          item.key.includes('/StructureDefinition/') &&
-          contentTargetsResource(item, resource.key),
-      ),
-    );
-  const hasApiDraftEvidence =
-    resourceConfigItems.length > 0 &&
-    resourceConfigItems.every((resource) =>
-      current?.items?.some(
-        (item) =>
-          (item.type === 'OPERATION' ||
-            (item.type === 'CONFORMANCE' &&
-              item.key.includes('/SearchParameter/'))) &&
-          contentTargetsResource(item, resource.key),
-      ),
-    );
-  const displayStages = stageDefinitions.map(({ stage }) => {
-    const savedStage = setStage(stage) || sessionStage(stage);
-    const evidenceComplete =
-      (stage === 1 && hasModelDraftEvidence) ||
-      (stage === 2 && hasApiDraftEvidence);
-    if (evidenceComplete && savedStage?.status !== 'SKIPPED')
-      return {
-        ...savedStage,
-        stage,
-        name:
-          savedStage?.name ||
-          stageDefinitions.find((definition) => definition.stage === stage)
-            ?.name ||
-          '',
-        status: 'DONE',
-        summary:
-          stage === 1
-            ? 'Resource configurations and StructureDefinitions are present in this onboarding set.'
-            : 'Search parameters or operations are present for each drafted resource.',
-      };
-    return savedStage;
-  });
-  const activeStage = displayStages
-    .filter((stage) => stage?.status === 'IN_PROGRESS')
-    .sort((left, right) => (right?.stage || 0) - (left?.stage || 0))[0];
-  const nextStage = displayStages
-    .filter((stage) => stage?.status === 'NOT_STARTED')
-    .sort((left, right) => (left?.stage || 0) - (right?.stage || 0))[0];
-  const currentStage = activeStage || nextStage;
-  const unreportedStageNames = stageDefinitions
-    .filter(
-      ({ stage }) => !displayStages.some((entry) => entry?.stage === stage),
-    )
-    .map(({ name }) => name);
+  useEffect(() => {
+    let active = true;
+    setLinkedSession(null);
+    setSessionLoadError(false);
+    if (!current?.sessionId) return;
+    void getOnboardingSession(current.sessionId)
+      .then((session) => {
+        if (!active) return;
+        if (session.serviceChangeSetId !== current.serviceChangeSetId) {
+          setSessionLoadError(true);
+          return;
+        }
+        setLinkedSession(session);
+      })
+      .catch(() => {
+        if (active) setSessionLoadError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [current?.sessionId, current?.serviceChangeSetId]);
 
   useEffect(() => {
     let active = true;
@@ -396,25 +337,10 @@ export default function ServiceChangeSetWorkspace({
 
   useEffect(() => {
     let active = true;
-    const sessionId = current ? onboardingSessionId(current.title) : undefined;
-    setSessionStages([]);
-    if (!sessionId) return;
-    void getOnboardingSession(sessionId)
-      .then((session) => {
-        if (active) setSessionStages(session.stages || []);
-      })
-      .catch(() => {
-        if (active) setSessionStages([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [current?.serviceChangeSetId, current?.title]);
-
-  useEffect(() => {
-    let active = true;
     setBusy(true);
-    setCurrent(null);
+    setCurrent((previous) =>
+      previous?.serviceChangeSetId === selectedId ? previous : null,
+    );
     const loading = selectedId
       ? getServiceChangeSet(selectedId).then((result) => {
           if (active) {
@@ -424,7 +350,8 @@ export default function ServiceChangeSetWorkspace({
         })
       : listServiceChangeSets(reviewQueue ? 'PENDING_REVIEW' : undefined).then(
           (items) => {
-            if (active) setSets(items);
+            if (active)
+              setSets(items.filter((item) => item.status !== 'DISCARDED'));
           },
         );
     void loading
@@ -496,6 +423,72 @@ export default function ServiceChangeSetWorkspace({
     }
   };
 
+  const stageProgress = (stageNumber: number) => {
+    const stage = current?.stages?.find((entry) => entry.stage === stageNumber);
+    const name = stageDefinitions.find(
+      (entry) => entry.stage === stageNumber,
+    )?.name;
+    const editable =
+      current?.status === 'DRAFT' && current.permissions?.canEdit;
+    return (
+      <section
+        aria-label={`${name} onboarding set progress`}
+        className="border-l-4 border-slate-200 bg-slate-50 p-3 text-sm"
+      >
+        <h3 className="font-semibold">{name} · entire onboarding set</h3>
+        <p>{stageStatusLabel(stage?.status)}</p>
+        {stage?.summary && <p className="mt-1 break-words">{stage.summary}</p>}
+        {stage?.blockers
+          ?.filter(
+            (blocker) =>
+              !stage.summary?.includes(
+                blocker.replace(/^failing tests:\s*/i, ''),
+              ),
+          )
+          .map((blocker) => (
+            <p key={blocker} className="mt-1 break-words text-amber-800">
+              {blocker}
+            </p>
+          ))}
+        {stage && editable && stageNumber >= 4 && stageNumber <= 7 && (
+          <div className="mt-2 flex flex-wrap gap-3">
+            {stage.status === 'DONE' || stage.status === 'SKIPPED' ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void markStage(stageNumber, 'IN_PROGRESS')}
+                className="text-cyan-800 underline disabled:opacity-50"
+              >
+                Reopen {name?.toLowerCase()} for onboarding set
+              </button>
+            ) : (
+              <>
+                {stageNumber <= 5 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void markStage(stageNumber, 'DONE')}
+                    className="text-cyan-800 underline disabled:opacity-50"
+                  >
+                    Mark {name?.toLowerCase()} complete for onboarding set
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void markStage(stageNumber, 'SKIPPED')}
+                  className="text-cyan-800 underline disabled:opacity-50"
+                >
+                  Skip {name?.toLowerCase()} for onboarding set
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   const act = async (
     action: 'promote' | 'submit' | 'approve' | 'reject' | 'discard',
   ) => {
@@ -506,11 +499,10 @@ export default function ServiceChangeSetWorkspace({
     const note =
       action === 'reject' ? window.prompt('Reason for rejection:') : null;
     if (action === 'reject' && !note?.trim()) return;
-    if (
-      action === 'discard' &&
-      !window.confirm('Discard this onboarding set and remove its sandbox?')
-    )
+    if (action === 'discard') {
+      if (current) void openDiscard(current);
       return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
@@ -548,6 +540,75 @@ export default function ServiceChangeSetWorkspace({
             ? failure.message
             : 'Unable to update the onboarding set.',
         );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openDiscard = async (item: ServiceChangeSet) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await getServiceChangeSet(item.serviceChangeSetId);
+      if (!result.etag)
+        throw new Error(
+          'This onboarding set has no ETag. Reload before continuing.',
+        );
+      if (!result.data.permissions?.canDiscard)
+        throw new Error(
+          'You do not have permission to discard this onboarding set.',
+        );
+      if (result.data.title !== item.title) {
+        setReload((value) => value + 1);
+        throw new Error(
+          'The onboarding set name changed. Review the refreshed set before discarding it.',
+        );
+      }
+      setDiscardTarget({
+        id: item.serviceChangeSetId,
+        name: changeSetTitle(item.title, sessionNames, item.items),
+        etag: result.etag,
+      });
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : 'Unable to load onboarding set.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discard = async () => {
+    if (!discardTarget || busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await changeSetAction(discardTarget.id, 'discard', discardTarget.etag);
+      setDiscardTarget(null);
+      setSelectedId('');
+      setNotice(
+        'Onboarding set discarded. Its record remains available for history.',
+      );
+      setReload((value) => value + 1);
+    } catch (failure) {
+      if (failure instanceof ChangeSetError && failure.status === 412) {
+        setDiscardTarget(null);
+        setError(
+          'Someone changed this onboarding set. Review the refreshed version before continuing.',
+        );
+        setReload((value) => value + 1);
+      } else {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : 'Unable to discard the onboarding set.',
+        );
+        setDiscardTarget(null);
+      }
     } finally {
       setBusy(false);
     }
@@ -769,30 +830,55 @@ export default function ServiceChangeSetWorkspace({
         <div className="divide-y divide-slate-200 border-y border-slate-200">
           {sets.length ? (
             sets.map((item) => (
-              <button
+              <div
                 key={item.serviceChangeSetId}
-                type="button"
-                onClick={() => setSelectedId(item.serviceChangeSetId)}
-                className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 px-2 py-3 text-left hover:bg-slate-50"
+                className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 px-2 py-3 hover:bg-slate-50"
               >
-                <span className="min-w-0 flex-1 font-medium">
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(item.serviceChangeSetId)}
+                  className="min-w-0 flex-1 text-left font-medium"
+                >
                   {changeSetTitle(item.title, sessionNames, item.items)}
                   <span className="mt-1 block text-xs font-normal text-slate-600">
                     Updated {formatTimestamp(item.updatedAt || item.createdAt)}
                     {' · '}Updated by{' '}
                     {item.updatedBy || item.lastUpdatedBy || 'Not recorded'}
                   </span>
-                </span>
+                </button>
                 <span className="shrink-0 text-sm text-slate-600">
                   {changeSetStatusLabel(item.status)} · {item.itemCount ?? 0}{' '}
                   {item.itemCount === 1 ? 'item' : 'items'}
                 </span>
-              </button>
+                {item.permissions?.canDiscard && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label={`Delete ${changeSetTitle(item.title, sessionNames, item.items)}`}
+                    onClick={() => void openDiscard(item)}
+                    className="rounded border border-rose-700 px-3 py-1 text-sm text-rose-800 disabled:opacity-50"
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
             ))
           ) : (
             <p className="py-5 text-sm text-slate-500">No onboarding sets.</p>
           )}
         </div>
+      )}
+      {discardTarget && (
+        <ConfirmationDialog
+          title="Delete onboarding set?"
+          message={`Type "${discardTarget.name}" to discard this onboarding set and remove its sandbox. Its record remains available for history.`}
+          requiredText={discardTarget.name}
+          confirmLabel="Delete onboarding set"
+          tone="danger"
+          busy={busy}
+          onCancel={() => setDiscardTarget(null)}
+          onConfirm={discard}
+        />
       )}
       {historyItem && (
         <div>
@@ -818,122 +904,6 @@ export default function ServiceChangeSetWorkspace({
           {current.reviewNote && (
             <p className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm">
               Review note: {current.reviewNote}
-            </p>
-          )}
-          {currentStage && (
-            <p
-              role="status"
-              className="border-l-4 border-cyan-700 bg-cyan-50 px-3 py-2 text-sm font-medium text-cyan-950"
-            >
-              Current stage: {currentStage.stage} of 8 ·{' '}
-              {currentStage.name ||
-                stageDefinitions.find(
-                  (stage) => stage.stage === currentStage.stage,
-                )?.name}
-            </p>
-          )}
-          <ol
-            aria-label="Onboarding set stages"
-            className="grid grid-cols-2 gap-2 border-y border-slate-200 py-3 sm:grid-cols-4 xl:grid-cols-8"
-          >
-            {stageDefinitions.map(({ stage: stageNumber, name }) => {
-              const stage = displayStages.find(
-                (entry) => entry?.stage === stageNumber,
-              );
-              const stageLabel = stageStatusLabel(stage?.status);
-              const tone =
-                stage?.status === 'DONE'
-                  ? 'border-emerald-600 bg-emerald-50'
-                  : stage?.status === 'IN_PROGRESS'
-                    ? 'border-amber-500 bg-amber-50'
-                    : stage?.status === 'SKIPPED'
-                      ? 'border-slate-400 bg-slate-50'
-                      : 'border-slate-200 bg-white';
-              return (
-                <li
-                  key={stageNumber}
-                  className={`min-w-0 border-l-4 px-2 py-2 text-xs ${tone}`}
-                  title={(stage?.blockers || []).join('\n')}
-                >
-                  <strong className="block break-words">
-                    {stageNumber}. {stage?.name || name}
-                  </strong>
-                  <span className="mt-1 block text-slate-700">
-                    {stageLabel}
-                  </span>
-                  {stage?.summary && (
-                    <span className="mt-1 block break-words text-slate-600">
-                      {stage.summary}
-                    </span>
-                  )}
-                  {stage?.blockers
-                    ?.filter(
-                      (blocker) =>
-                        !stage.summary?.includes(
-                          blocker.replace(/^failing tests:\s*/i, ''),
-                        ),
-                    )
-                    .map((blocker) => (
-                      <span
-                        key={blocker}
-                        className="mt-1 block break-words text-amber-800"
-                      >
-                        {blocker}
-                      </span>
-                    ))}
-                  {stage &&
-                    current.status === 'DRAFT' &&
-                    current.permissions?.canEdit &&
-                    [4, 5, 6, 7].includes(stageNumber) && (
-                      <div className="mt-2 flex flex-wrap gap-x-2 gap-y-1">
-                        {stage.status === 'DONE' ||
-                        stage.status === 'SKIPPED' ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              void markStage(stageNumber, 'IN_PROGRESS')
-                            }
-                            className="text-cyan-800 underline"
-                          >
-                            Reopen stage
-                          </button>
-                        ) : (
-                          <>
-                            {[4, 5].includes(stageNumber) && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() =>
-                                  void markStage(stageNumber, 'DONE')
-                                }
-                                className="text-cyan-800 underline"
-                              >
-                                Mark complete
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void markStage(stageNumber, 'SKIPPED')
-                              }
-                              className="text-cyan-800 underline"
-                            >
-                              Skip stage
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                </li>
-              );
-            })}
-          </ol>
-          {unreportedStageNames.length > 0 && (
-            <p className="text-xs text-slate-600">
-              Progress for {unreportedStageNames.join(', ')} is not available in
-              this onboarding set yet.
             </p>
           )}
           <nav
@@ -964,6 +934,59 @@ export default function ServiceChangeSetWorkspace({
           </nav>
           {detailSection === 'overview' && (
             <section aria-label="Onboarding set overview" className="space-y-3">
+              <section
+                aria-label="AI-assisted setup"
+                className="space-y-2 border-b border-slate-200 pb-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">AI-assisted setup</h3>
+                  {current.sessionId && linkedSession && onOpenSession && (
+                    <button
+                      type="button"
+                      className="rounded border border-cyan-700 px-3 py-1 text-sm text-cyan-800"
+                      onClick={() => onOpenSession(current.sessionId!)}
+                    >
+                      View / resume setup
+                    </button>
+                  )}
+                </div>
+                {!current.sessionId ? (
+                  <p className="text-sm text-slate-600">No linked AI setup.</p>
+                ) : sessionLoadError ? (
+                  <p className="text-sm text-amber-800">
+                    Linked setup unavailable or associated with another
+                    onboarding set.
+                  </p>
+                ) : !linkedSession ? (
+                  <p className="text-sm text-slate-600">
+                    Loading linked setup...
+                  </p>
+                ) : (
+                  <div className="grid gap-2 text-sm sm:grid-cols-3">
+                    {[1, 2, 3].map((number) => {
+                      const stage = linkedSession.stages?.find(
+                        (item) => item.stage === number,
+                      );
+                      return (
+                        <div key={number}>
+                          <span className="font-medium">
+                            {stageDefinitions[number - 1].name}
+                          </span>
+                          <p className="text-slate-600">
+                            {stageStatusLabel(stage?.status)}
+                            {stage?.summary ? ` · ${stage.summary}` : ''}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+              <OnboardingResourceProgress
+                changeSetId={current.serviceChangeSetId}
+                items={current.items || []}
+                sessionStages={linkedSession?.stages}
+              />
               <section aria-label="Resources in this onboarding set">
                 <h3 className="font-semibold">Resources</h3>
                 <ul className="divide-y divide-slate-200 border-y border-slate-200">
@@ -1028,6 +1051,7 @@ export default function ServiceChangeSetWorkspace({
               aria-label="Review and onboarding changes"
               className="space-y-5"
             >
+              {stageProgress(8)}
               <div className="flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200 pb-3 text-sm text-slate-600">
                 <p>
                   Last updated:{' '}
@@ -1094,8 +1118,7 @@ export default function ServiceChangeSetWorkspace({
                 ?.length ? (
                 <p className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm text-amber-950">
                   Submit for review becomes available after the Review stage
-                  blockers are resolved. See the stage summary above for the
-                  current blockers.
+                  blockers are resolved.
                 </p>
               ) : (
                 <p className="text-sm text-slate-600">
@@ -1258,6 +1281,12 @@ export default function ServiceChangeSetWorkspace({
                     changeSetId={current.serviceChangeSetId}
                     onBack={() => setDraftResourceType(null)}
                     onOpenChangeSet={() => setDetailSection('review')}
+                    onOpenWorkflows={() => setDetailSection('automation')}
+                    businessLogicProgress={stageProgress(4)}
+                    eventsProgress={stageProgress(5)}
+                    onConfigurationChanged={() =>
+                      setReload((value) => value + 1)
+                    }
                   />
                 ) : (
                   <p role="status">This draft is not editable.</p>
@@ -1303,6 +1332,7 @@ export default function ServiceChangeSetWorkspace({
           )}
           {detailSection === 'test-data' && (
             <section aria-label="Sandbox test data" className="space-y-5">
+              {stageProgress(6)}
               <div className="border-t border-slate-200 pt-4">
                 <button
                   type="button"
@@ -1391,6 +1421,7 @@ export default function ServiceChangeSetWorkspace({
           )}
           {detailSection === 'tests' && (
             <section aria-label="Sandbox tests" className="space-y-5">
+              {stageProgress(7)}
               <SandboxTestsPanel
                 key={`${current.serviceChangeSetId}:${sandboxRevision}`}
                 changeSetId={current.serviceChangeSetId}
@@ -1451,6 +1482,24 @@ export default function ServiceChangeSetWorkspace({
           )}
           {detailSection === 'automation' && (
             <section aria-label="Workflows and templates" className="space-y-5">
+              {stageProgress(4)}
+              <div className="border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  aria-expanded={showOperationGroups}
+                  onClick={() => setShowOperationGroups((visible) => !visible)}
+                  className="text-sm font-semibold text-cyan-800 underline"
+                >
+                  {showOperationGroups
+                    ? 'Hide operation groups'
+                    : 'Operation groups'}
+                </button>
+                {showOperationGroups && (
+                  <div className="mt-3">
+                    <OperationGroupsManager />
+                  </div>
+                )}
+              </div>
               <div className="border-t border-slate-200 pt-4">
                 <button
                   type="button"

@@ -25,10 +25,27 @@ import {
 import { getOidcUser, hasRealmRole } from '../../services/auth/oidc';
 
 vi.mock('./ServiceChangeSetWorkspace', () => ({
-  default: ({ onSelect }: { onSelect: (id: string) => void }) => (
-    <button type="button" onClick={() => onSelect('draft-set-1')}>
-      Select onboarding set
-    </button>
+  default: ({
+    onSelect,
+    onBack,
+    initialSection,
+  }: {
+    onSelect: (id: string) => void;
+    onBack: () => void;
+    initialSection?: string;
+  }) => (
+    <>
+      <button
+        type="button"
+        onClick={() => onSelect('draft-set-1')}
+        data-section={initialSection}
+      >
+        Select onboarding set
+      </button>
+      <button type="button" onClick={onBack}>
+        Back to Data Assets
+      </button>
+    </>
   ),
 }));
 
@@ -433,6 +450,32 @@ afterEach(() => {
 });
 
 describe('configured assets catalog', () => {
+  it('does not offer New draft asset when returning with an active onboarding set', async () => {
+    vi.mocked(createOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'new-onboarding-session',
+      status: 'IN_PROGRESS',
+      serviceChangeSetId: 'draft-set-1',
+    });
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open change set' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Back to Data Assets' }),
+    );
+    expect(
+      await screen.findByText(/Editing in an onboarding set/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'New draft asset' }),
+    ).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Start New Setup' }),
+    ).toBeInTheDocument();
+  });
   it('hides asset authoring entry points for users without an authoring role', async () => {
     vi.mocked(hasRealmRole).mockReturnValue(false);
     render(<ConfiguredAssetsCatalog />);
@@ -574,14 +617,14 @@ describe('configured assets catalog', () => {
 
     const card = await screen.findByRole('article');
     expect(card.textContent).toContain('ClaimRequest');
-    expect(card.textContent).toContain('1/8');
+    expect(card.textContent).toContain('Last reported: Model');
     expect(card.textContent).toContain('In progress');
     expect(within(card).getByRole('button', { name: 'Resume' })).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Abandon' })).toBeTruthy();
     expect(card.parentElement?.className).toContain('sm:hidden');
   });
 
-  it('shows the inferred entity name for unnamed phase-one history summaries', async () => {
+  it('does not infer an unrecorded primary entity or refresh the session on listing', async () => {
     vi.mocked(listOnboardingSessions).mockResolvedValue([
       {
         sessionId: 'business-application-session',
@@ -601,14 +644,93 @@ describe('configured assets catalog', () => {
       screen.getByRole('button', { name: 'View Existing Setups' }),
     );
 
-    expect((await screen.findAllByText('BusinessApplication')).length).toBe(2);
-    expect(screen.queryByText('Untitled')).toBeNull();
-    expect(getOnboardingSession).toHaveBeenCalledWith(
+    expect((await screen.findAllByText('Not recorded')).length).toBeGreaterThan(
+      0,
+    );
+    expect(getOnboardingSession).not.toHaveBeenCalledWith(
       'business-application-session',
     );
   });
 
-  it('creates a new asset session only after the first message is submitted', async () => {
+  it('shows reported stage statuses instead of highlighting the first incomplete phase', async () => {
+    vi.mocked(listOnboardingSessions).mockResolvedValue([
+      { sessionId: 'purchase-session', status: 'IN_PROGRESS', currentPhase: 1 },
+    ]);
+    vi.mocked(getOnboardingSession).mockResolvedValue({
+      sessionId: 'purchase-session',
+      status: 'IN_PROGRESS',
+      currentPhase: 1,
+      serviceChangeSetId: 'draft-set-1',
+      conversation: [
+        { role: 'assistant', content: 'Reviewing business logic and tests.' },
+      ],
+      stages: [
+        { stage: 1, name: 'Model', status: 'NOT_STARTED' },
+        { stage: 4, name: 'Business logic', status: 'IN_PROGRESS' },
+        { stage: 6, name: 'Test data', status: 'DONE' },
+        { stage: 7, name: 'Test', status: 'STALE' },
+      ],
+    });
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    const resumes = await screen.findAllByRole('button', { name: 'Resume' });
+    fireEvent.click(resumes[0]);
+    const navigation = await screen.findByRole('navigation', {
+      name: 'Onboarding phases',
+    });
+    const model = within(navigation)
+      .getByText('Model', { exact: true })
+      .closest('button')!;
+    const logic = within(navigation)
+      .getByText('Logic', { exact: true })
+      .closest('button')!;
+    const testData = within(navigation)
+      .getByText('Test Data', { exact: true })
+      .closest('button')!;
+    const test = within(navigation)
+      .getByText('Test', { exact: true })
+      .closest('button')!;
+    expect(model).toHaveTextContent('Not started');
+    expect(model.querySelector('.bg-cyan-800')).toBeNull();
+    expect(logic).toHaveTextContent('In progress');
+    expect(logic.querySelector('.bg-cyan-800')).not.toBeNull();
+    expect(testData).toHaveTextContent('Complete');
+    expect(test).toHaveTextContent('Stale');
+    expect(
+      within(navigation).getByText('APIs', { exact: true }).closest('button'),
+    ).toHaveTextContent('Unavailable');
+  });
+
+  it.each([
+    ['Test Data', 'test-data'],
+    ['Test', 'tests'],
+    ['Review & Promote', 'review'],
+  ])('opens %s in the matching change-set section', async (stage, section) => {
+    vi.mocked(createOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'new-onboarding-session',
+      status: 'IN_PROGRESS',
+      serviceChangeSetId: 'draft-set-1',
+    });
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    const navigation = await screen.findByRole('navigation', {
+      name: 'Onboarding phases',
+    });
+    const stageButton = within(navigation)
+      .getByText(stage, { exact: true })
+      .closest('button')!;
+    await vi.waitFor(() => expect(stageButton).toBeEnabled());
+    fireEvent.click(stageButton);
+    expect(
+      await screen.findByRole('button', { name: 'Select onboarding set' }),
+    ).toHaveAttribute('data-section', section);
+  });
+
+  it('creates a new asset session on entering AI-assisted setup', async () => {
     render(<ConfiguredAssetsCatalog />);
     fireEvent.click(
       await screen.findByRole('button', { name: 'Start New Setup' }),
@@ -620,7 +742,9 @@ describe('configured assets catalog', () => {
       name: 'Onboarding phases',
     });
     expect(within(phaseStepper).getByText('Data Sources')).toBeTruthy();
-    expect(createOnboardingSession).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(createOnboardingSession).toHaveBeenCalledOnce(),
+    );
     const resizeHandle = screen.getByRole('separator', {
       name: 'Resize message input',
     });
@@ -635,7 +759,7 @@ describe('configured assets catalog', () => {
       target: { value: 'Create a ClaimRequest asset' },
     });
     fireEvent.keyDown(messageInput, { key: 'Enter', code: 'Enter' });
-    expect(createOnboardingSession).not.toHaveBeenCalled();
+    expect(createOnboardingSession).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
     await vi.waitFor(() => {

@@ -112,12 +112,18 @@ function RuleEditor({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isBootstrap = rule?.pluginId === 'workflow-bootstrap';
+  const unsupported = Boolean(
+    rule && !isBootstrap && !plugins.some(([id]) => id === rule.pluginId),
+  );
 
   const update = (patch: Partial<BusinessRuleWrite>) =>
     setForm((current) => ({ ...current, ...patch }));
 
   const properties = () => {
     switch (form.pluginId) {
+      case 'workflow-bootstrap':
+        return form.properties;
       case 'fhirpath-guard':
       case 'spel-guard':
         return {
@@ -156,6 +162,7 @@ function RuleEditor({
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (unsupported) return;
     setBusy(true);
     setError(null);
     const payload = {
@@ -209,11 +216,15 @@ function RuleEditor({
             Plugin type
             <select
               value={form.pluginId}
+              disabled={isBootstrap || unsupported}
               onChange={(event) =>
                 update({ pluginId: event.target.value, properties: {} })
               }
               className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
             >
+              {(isBootstrap || unsupported) && (
+                <option value={form.pluginId}>{form.pluginId}</option>
+              )}
               {plugins.map(([id, label]) => (
                 <option key={id} value={id}>
                   {id} · {label}
@@ -569,6 +580,48 @@ function RuleEditor({
             </p>
           </fieldset>
         )}
+        {isBootstrap && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm text-slate-600">
+              Workflow:{' '}
+              {String(
+                form.properties['workflow-definition-identifier'] ||
+                  'Not configured',
+              )}
+            </p>
+            <label className="block text-sm font-medium">
+              Required initial stage
+              <input
+                value={
+                  typeof form.properties['required-initial-stage'] === 'string'
+                    ? form.properties['required-initial-stage']
+                    : ''
+                }
+                onChange={(event) =>
+                  update({
+                    properties: {
+                      ...form.properties,
+                      'required-initial-stage': event.target.value,
+                    },
+                  })
+                }
+                className="mt-1 block w-full rounded border border-slate-300 px-3 py-2"
+              />
+            </label>
+            {Array.isArray(form.properties['conditional-initial-stages']) && (
+              <p className="text-sm text-amber-800">
+                Conditional initial-stage mappings take precedence over the
+                required initial stage.
+              </p>
+            )}
+          </div>
+        )}
+        {unsupported && (
+          <p role="alert" className="mt-4 text-sm text-amber-800">
+            This plugin cannot be edited here. Its configuration will not be
+            changed.
+          </p>
+        )}
         <label className="mt-5 block text-sm font-medium">
           Description
           <textarea
@@ -592,7 +645,7 @@ function RuleEditor({
             Cancel
           </button>
           <button
-            disabled={busy}
+            disabled={busy || unsupported}
             className="rounded bg-cyan-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
           >
             {busy ? 'Saving…' : 'Save Rule'}

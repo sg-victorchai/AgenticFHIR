@@ -24,7 +24,6 @@ import EventTriggerManager from './EventTriggerManager';
 import ServiceOnboarding from './ServiceOnboarding';
 import DataSourcePanel from './DataSourcePanel';
 import DraftAssetDetail from './DraftAssetDetail';
-import NewDraftAssetForm from './NewDraftAssetForm';
 import ServiceChangeSetWorkspace from './ServiceChangeSetWorkspace';
 import AiBrandIcon from './AiBrandIcon';
 import ExpandableIntro from './ExpandableIntro';
@@ -294,10 +293,13 @@ export default function ConfiguredAssetsCatalog({
     | 'onboarding'
     | 'changesets'
     | 'draft'
-    | 'new-draft'
   >('detail');
   const [draftAsset, setDraftAsset] = useState<ConfiguredAsset | null>(null);
   const [changeSetId, setChangeSetId] = useState<string | undefined>();
+  const [resumeSessionId, setResumeSessionId] = useState<string | undefined>();
+  const [changeSetSection, setChangeSetSection] = useState<
+    'overview' | 'test-data' | 'tests' | 'review'
+  >('overview');
   const [draftResourcesOnly, setDraftResourcesOnly] = useState(false);
   const [onboardingLaunch, setOnboardingLaunch] = useState<{
     context: 'new' | 'storage' | 'rule' | 'reconcile';
@@ -583,6 +585,7 @@ export default function ConfiguredAssetsCatalog({
     entityName = '',
     phase?: number,
   ) => {
+    setResumeSessionId(undefined);
     setOnboardingLaunch({ context, entrySkill, entityName, phase });
     setUpdateMenuOpen(false);
     setView('onboarding');
@@ -821,15 +824,6 @@ export default function ConfiguredAssetsCatalog({
                 >
                   Manage Onboarding Sets
                 </button>
-                {changeSetId && !draftResourcesOnly && (
-                  <button
-                    type="button"
-                    onClick={() => setView('new-draft')}
-                    className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-900"
-                  >
-                    New draft asset
-                  </button>
-                )}
               </div>
             )}
           </div>
@@ -1792,17 +1786,6 @@ export default function ConfiguredAssetsCatalog({
           onChanged={() => setAttempt((value) => value + 1)}
         />
       )}
-      {view === 'new-draft' && changeSetId && (
-        <NewDraftAssetForm
-          changeSetId={changeSetId}
-          onCancel={() => setView('detail')}
-          onCreated={(resourceType) => {
-            setFilter(resourceType);
-            setView('detail');
-            setAttempt((value) => value + 1);
-          }}
-        />
-      )}
       {view === 'draft' && draftAsset && changeSetId && (
         <DraftAssetDetail
           asset={draftAsset}
@@ -1817,8 +1800,15 @@ export default function ConfiguredAssetsCatalog({
       {view === 'changesets' && (
         <ServiceChangeSetWorkspace
           initialId={changeSetId}
+          initialSection={changeSetSection}
+          onOpenSession={(id) => {
+            setResumeSessionId(id);
+            setSelected(null);
+            setView('sessions');
+          }}
           onBack={() => {
             setDraftResourcesOnly(false);
+            setChangeSetSection('overview');
             setView('detail');
             setAttempt((value) => value + 1);
           }}
@@ -1829,12 +1819,18 @@ export default function ConfiguredAssetsCatalog({
         (view === 'onboarding' || (!selected && view === 'sessions')) && (
           <ServiceOnboarding
             startImmediately={view === 'onboarding'}
-            launch={onboardingLaunch}
-            onOpenChangeSet={(id) => {
+            initialSessionId={resumeSessionId}
+            launch={resumeSessionId ? undefined : onboardingLaunch}
+            onOpenChangeSet={(id, section) => {
+              setResumeSessionId(undefined);
               setChangeSetId(id);
+              setChangeSetSection(section || 'overview');
               setView('changesets');
             }}
-            onBack={() => setView('detail')}
+            onBack={() => {
+              setResumeSessionId(undefined);
+              setView('detail');
+            }}
             onViewAsset={(resourceType) => {
               setView('detail');
               setSelected(resourceType);

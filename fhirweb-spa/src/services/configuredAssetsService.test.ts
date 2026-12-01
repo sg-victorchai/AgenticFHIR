@@ -18,6 +18,16 @@ import {
   createEventTrigger,
   listSandboxWorkflowDefinitions,
   createSandboxWorkflow,
+  listOperationGroups,
+  createOperationGroup,
+  listOperationGroupMembers,
+  addOperationGroupMember,
+  removeOperationGroupMember,
+  previewEventTrigger,
+  listMyPendingWorkflowApprovals,
+  decideWorkflowApproval,
+  getWorkflowApprovalInstance,
+  reassignWorkflowApproval,
 } from './configuredAssetsService';
 
 vi.mock('./auth/oidc', () => ({
@@ -32,6 +42,229 @@ afterEach(() => {
 });
 
 describe('configured asset API', () => {
+  it('scopes all sandbox approval requests without scoping identity lookups or live requests', async () => {
+    const fetchMock = vi.fn(
+      async (url: RequestInfo | URL, _init?: RequestInit) => {
+        const path = String(url);
+        if (path.includes('/me/capabilities'))
+          return new Response(JSON.stringify({ userId: 'user-1' }));
+        if (path.includes('/me/operation-groups'))
+          return new Response(
+            JSON.stringify([{ groupCode: 'review', active: true }]),
+          );
+        if (path.includes('WorkflowInstance?'))
+          return new Response(
+            JSON.stringify({ resourceType: 'Bundle', entry: [] }),
+          );
+        return new Response(
+          JSON.stringify({ resourceType: 'WorkflowInstance', id: 'one' }),
+        );
+      },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await listMyPendingWorkflowApprovals('set-1');
+    await getWorkflowApprovalInstance('one', 'set-1');
+    await decideWorkflowApproval('one', 'approve', undefined, 'set-1');
+    await decideWorkflowApproval('one', 'reject', 'reason', 'set-1');
+    await reassignWorkflowApproval('one', 'user-2', undefined, 'set-1');
+    await getWorkflowApprovalInstance('one');
+    const calls = fetchMock.mock.calls;
+    for (const [, init] of calls.slice(0, 2))
+      expect(init?.headers).not.toHaveProperty('X-Sandbox-ID');
+    for (const [, init] of calls.slice(2, -1))
+      expect(init?.headers).toMatchObject({
+        'X-Sandbox-ID': 'set-1',
+        'X-Sandbox-Via': 'PORTAL',
+      });
+    expect(calls[calls.length - 1]?.[1]?.headers).not.toHaveProperty(
+      'X-Sandbox-ID',
+    );
+  });
+  it('adapts saved resourceType to preview targetType without writing', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            targetType: 'Observation',
+            operation: 'create',
+            body: { resourceType: 'Observation' },
+          }),
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await previewEventTrigger(
+      {
+        triggerId: 'draft-trigger',
+        topicRef: 'topic',
+        resourceType: 'Encounter',
+        scopeExtractor: '',
+        suppressionWindow: 'PT0S',
+        consolidate: 'last',
+        enabled: true,
+        actionType: 'fhir-write',
+        actionConfig: {
+          resourceType: 'Observation',
+          operation: 'create',
+          mapping: [],
+        },
+      },
+      { resourceType: 'Encounter', status: 'finished' },
+    );
+    expect(result.targetType).toBe('Observation');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/admin/event-triggers/$preview'),
+      expect.objectContaining({ method: 'POST' }),
+    );
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.trigger.actionConfig).toMatchObject({
+      resourceType: 'Observation',
+      targetType: 'Observation',
+    });
+    expect(body.resource).toMatchObject({
+      resourceType: 'Encounter',
+      status: 'finished',
+    });
+  });
+
+  it('queries pending approvals only for the authenticated user and operation groups', async () => {
+    const responses = [
+      { userId: 'approver-1' },
+      [{ groupCode: 'finance-approver', displayName: 'Finance', active: true }],
+      {
+        resourceType: 'Bundle',
+        entry: [{ resource: { resourceType: 'WorkflowInstance', id: 'wi-1' } }],
+      },
+      {
+        resourceType: 'Bundle',
+        entry: [
+          { resource: { resourceType: 'WorkflowInstance', id: 'wi-1' } },
+          { resource: { resourceType: 'WorkflowInstance', id: 'wi-2' } },
+        ],
+      },
+    ];
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify(responses.shift())),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const pending = await listMyPendingWorkflowApprovals();
+    expect(pending.map((item) => item.id)).toEqual(['wi-1', 'wi-2']);
+    expect(String(fetchMock.mock.calls[2][0])).toContain(
+      'assigned-to=approver-1',
+    );
+    expect(String(fetchMock.mock.calls[2][0])).toContain(
+      'pending-approval=true',
+    );
+    expect(String(fetchMock.mock.calls[3][0])).toContain(
+      'assigned-group=finance-approver',
+    );
+  });
+
+  it('posts approval comments without a client-supplied identity', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({ resourceType: 'WorkflowInstance', id: 'wi-1' }),
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await decideWorkflowApproval('wi-1', 'approve', 'Looks good');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/fhir/r5/WorkflowInstance/wi-1/$approve'),
+      expect.objectContaining({ method: 'POST' }),
+    );
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.parameter).toEqual([
+      { name: 'comment', valueString: 'Looks good' },
+    ]);
+    expect(JSON.stringify(body)).not.toContain('performerUserId');
+  });
+
+  it('reads one WorkflowInstance for the approval fallback', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            resourceType: 'WorkflowInstance',
+            id: 'known-1',
+            pendingApproval: { stageId: 'review' },
+          }),
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const instance = await getWorkflowApprovalInstance('known-1');
+    expect(instance.pendingApproval?.stageId).toBe('review');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/fhir/r5/WorkflowInstance/known-1'),
+      expect.objectContaining({ credentials: 'include' }),
+    );
+  });
+
+  it('reassigns without a client-supplied actor identity', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({ resourceType: 'WorkflowInstance', id: 'wi-1' }),
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await reassignWorkflowApproval('wi-1', 'user-2', 'Delegating');
+    const options = fetchMock.mock.calls[0][1] as RequestInit;
+    const body = JSON.parse(String(options.body));
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/$reassign');
+    expect(body.parameter).toEqual([
+      { name: 'newAssignee', valueString: 'user-2' },
+      { name: 'comment', valueString: 'Delegating' },
+    ]);
+    expect(JSON.stringify(body)).not.toContain('reassignedBy');
+  });
+  it('uses the dedicated operation-group and membership endpoints', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response('[]'),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await listOperationGroups();
+    await createOperationGroup({
+      groupCode: 'finance-approver',
+      displayName: 'Finance Approvers',
+    });
+    await listOperationGroupMembers('finance-approver');
+    await addOperationGroupMember(
+      'finance-approver',
+      'user-1',
+      '2026-12-01T00:00:00.000Z',
+    );
+    await removeOperationGroupMember('finance-approver', 'user-1');
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      expect.stringContaining('/api/admin/operation-groups?activeOnly=true'),
+      expect.stringContaining('/api/admin/operation-groups'),
+      expect.stringContaining(
+        '/api/admin/operation-groups/finance-approver/members',
+      ),
+      expect.stringContaining(
+        '/api/admin/operation-groups/finance-approver/members',
+      ),
+      expect.stringContaining(
+        '/api/admin/operation-groups/finance-approver/members/user-1',
+      ),
+    ]);
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({
+        groupCode: 'finance-approver',
+        displayName: 'Finance Approvers',
+      }),
+    });
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({
+        userId: 'user-1',
+        effectiveEnd: '2026-12-01T00:00:00.000Z',
+      }),
+    });
+    expect(fetchMock.mock.calls[4][1]).toMatchObject({ method: 'DELETE' });
+  });
   it('loads trigger personas from the authenticated tenant catalog', async () => {
     const fetchMock = vi.fn(
       async (_url: RequestInfo | URL, _init?: RequestInit) =>
