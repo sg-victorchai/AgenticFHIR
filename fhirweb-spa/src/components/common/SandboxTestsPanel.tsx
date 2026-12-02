@@ -260,7 +260,33 @@ export default function SandboxTestsPanel({
       className="space-y-4 border-t border-slate-200 pt-4"
       aria-label="Sandbox testing"
     >
-      <h3 className="font-semibold">Sandbox testing</h3>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-semibold">Sandbox testing</h3>
+        {canEdit && (
+          <button
+            type="button"
+            disabled={busy || !tests.length}
+            onClick={() =>
+              void run(
+                async () => setResults(await runSandboxTests(changeSetId)),
+                'Tests finished.',
+              )
+            }
+            className="rounded bg-cyan-800 px-3 py-2 text-sm text-white disabled:opacity-50"
+          >
+            Run tests
+          </button>
+        )}
+      </div>
+      {canEdit ? (
+        <p className="text-sm text-slate-600">
+          Running tests resets sandbox data and replays enabled seeds.
+        </p>
+      ) : (
+        <p className="text-sm text-slate-600">
+          You need permission to edit this onboarding set to run tests.
+        </p>
+      )}
       {error && (
         <p
           role="alert"
@@ -439,21 +465,6 @@ export default function SandboxTestsPanel({
             </button>
           </div>
         </details>
-      )}
-      {canEdit && (
-        <button
-          type="button"
-          disabled={busy || !tests.length}
-          onClick={() =>
-            void run(
-              async () => setResults(await runSandboxTests(changeSetId)),
-              'Tests finished.',
-            )
-          }
-          className="rounded bg-cyan-800 px-3 py-2 text-sm text-white disabled:opacity-50"
-        >
-          Run tests
-        </button>
       )}
       {results && (
         <div role="status" className="text-sm">

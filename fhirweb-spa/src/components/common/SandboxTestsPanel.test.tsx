@@ -32,6 +32,33 @@ afterEach(() => {
 });
 
 describe('sandbox testing', () => {
+  it('places the run action before the test list and explains read-only access', async () => {
+    vi.mocked(listSandboxTests).mockResolvedValueOnce([
+      {
+        testId: 'example',
+        request: { method: 'GET', path: '/fhir/r5/Patient' },
+        expect: { status: 200 },
+      },
+    ]);
+    const { rerender } = render(
+      <SandboxTestsPanel changeSetId="draft-1" canEdit />,
+    );
+    const test = await screen.findByText('example', { selector: 'strong' });
+    const runButton = screen.getByRole('button', { name: 'Run tests' });
+    expect(runButton).toBeEnabled();
+    expect(
+      runButton.compareDocumentPosition(test) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/resets sandbox data and replays enabled seeds/i),
+    ).toBeVisible();
+    rerender(<SandboxTestsPanel changeSetId="draft-1" canEdit={false} />);
+    expect(screen.queryByRole('button', { name: 'Run tests' })).toBeNull();
+    expect(
+      screen.getByText(/permission to edit this onboarding set/i),
+    ).toBeVisible();
+  });
   it('identifies explicit approval requests and shows recorded run times', async () => {
     vi.mocked(listSandboxTests).mockResolvedValueOnce([
       {
