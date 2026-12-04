@@ -444,6 +444,20 @@ describe('configured asset API', () => {
       { type: 'done', data: '' },
     ]);
   });
+  it('preserves numeric JSON examples in onboarding messages', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response('event: done\ndata:\n\n'),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const message = 'Use {"quantityOrdered":{"value":100,"unit":"tablet"}}';
+
+    await sendOnboardingMessage('session-1', message, () => {});
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      message,
+    });
+  });
   it('normalizes snake_case onboarding session responses', async () => {
     const session = {
       session_id: 'session-1',
@@ -452,6 +466,8 @@ describe('configured asset API', () => {
       phase_status: { '1': 'complete', '2': 'in-progress' },
       updated_at: '2026-10-22T01:30:00Z',
       spec_markdown: '# LabResult',
+      last_tool_success: 'update_resource',
+      last_tool_error: 'Validation failed',
       status: 'IN_PROGRESS',
       conversation: [{ role: 'assistant', content: 'Welcome' }],
     };
@@ -466,6 +482,8 @@ describe('configured asset API', () => {
       currentPhase: 2,
       updatedAt: '2026-10-22T01:30:00Z',
       specMarkdown: '# LabResult',
+      lastToolSuccess: 'update_resource',
+      lastToolError: 'Validation failed',
     });
 
     vi.stubGlobal(
@@ -476,8 +494,44 @@ describe('configured asset API', () => {
       sessionId: 'session-1',
       entityName: 'LabResult',
       currentPhase: 2,
+      lastToolSuccess: 'update_resource',
+      lastToolError: 'Validation failed',
     });
   });
+  it('preserves camelCase tool progress in onboarding session responses', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              sessionId: 'session-1',
+              status: 'IN_PROGRESS',
+              lastToolSuccess: 'update_resource',
+              lastToolError: 'Validation failed',
+            }),
+          ),
+      ),
+    );
+    await expect(getOnboardingSession('session-1')).resolves.toMatchObject({
+      lastToolSuccess: 'update_resource',
+      lastToolError: 'Validation failed',
+    });
+  });
+  it.each(['completed', 'timed_out', 'max_turns'])(
+    'passes the %s done outcome through the SSE parser',
+    async (outcome) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(`event: done\ndata: ${outcome}\n\n`)),
+      );
+      const events: Array<{ type: string; data: string }> = [];
+      await sendOnboardingMessage('session-1', 'Continue', (event) =>
+        events.push(event),
+      );
+      expect(events).toEqual([{ type: 'done', data: outcome }]);
+    },
+  );
   it('infers missing onboarding entity names from the spec or assistant reply', async () => {
     const sessions = [
       {

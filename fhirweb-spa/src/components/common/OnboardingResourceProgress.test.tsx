@@ -1,6 +1,8 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import OnboardingResourceProgress from './OnboardingResourceProgress';
+import OnboardingResourceProgress, {
+  draftStageEvidence,
+} from './OnboardingResourceProgress';
 import { getDataSource } from '../../services/configuredAssetsService';
 
 vi.mock('../../services/configuredAssetsService', () => ({
@@ -8,6 +10,58 @@ vi.mock('../../services/configuredAssetsService', () => ({
 }));
 
 describe('OnboardingResourceProgress', () => {
+  it('requires active model and API evidence for every draft resource', () => {
+    const item = (
+      type: string,
+      key: string,
+      action: string,
+      proposedContent?: unknown,
+    ) => ({
+      type,
+      key,
+      action,
+      proposedContent,
+      appliesToWhenLive: 'TENANT',
+    });
+    const resources = [
+      item('RESOURCE_CONFIG', 'Order', 'CREATE'),
+      item('RESOURCE_CONFIG', 'Receipt', 'CREATE'),
+    ];
+    const model = [
+      item('CONFORMANCE', 'order-model', 'CREATE', {
+        resourceType: 'StructureDefinition',
+        type: 'Order',
+      }),
+      item('CONFORMANCE', 'receipt-model', 'CREATE', {
+        resourceType: 'StructureDefinition',
+        type: 'Receipt',
+      }),
+    ];
+    const apis = [
+      item('CONFORMANCE', 'order-search', 'CREATE', {
+        resourceType: 'SearchParameter',
+        base: ['Order'],
+      }),
+      item('OPERATION', 'receipt-op', 'CREATE', { resource: ['Receipt'] }),
+    ];
+    expect(draftStageEvidence([])).toEqual({ model: false, apis: false });
+    expect(draftStageEvidence([...resources, ...model, ...apis])).toEqual({
+      model: true,
+      apis: true,
+    });
+    expect(draftStageEvidence([...resources, model[0], ...apis])).toEqual({
+      model: false,
+      apis: true,
+    });
+    expect(
+      draftStageEvidence([
+        ...resources,
+        ...model,
+        apis[0],
+        { ...apis[1], action: 'DELETE' },
+      ]),
+    ).toEqual({ model: true, apis: false });
+  });
   it('displays each resource independently and flags disagreement with session progress', async () => {
     vi.mocked(getDataSource)
       .mockResolvedValueOnce({ kind: 'INTERNAL' } as never)

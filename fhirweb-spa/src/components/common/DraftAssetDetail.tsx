@@ -22,6 +22,7 @@ import { StructureDefinitionData } from '../../services/fhir/dataAssetsService';
 export default function DraftAssetDetail({
   asset,
   changeSetId,
+  readOnly = false,
   onBack,
   onOpenChangeSet,
   businessLogicProgress,
@@ -31,6 +32,7 @@ export default function DraftAssetDetail({
 }: {
   asset: ConfiguredAsset;
   changeSetId: string;
+  readOnly?: boolean;
   onBack: () => void;
   onOpenChangeSet: () => void;
   businessLogicProgress?: ReactNode;
@@ -209,7 +211,10 @@ export default function DraftAssetDetail({
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div>
           <h2 className="text-xl font-semibold">{asset.resourceType}</h2>
-          <p className="text-sm text-amber-800">Draft · live after review</p>
+          <p className="text-sm text-amber-800">
+            Proposed configuration · not live until promotion
+            {readOnly ? ' · read only' : ''}
+          </p>
         </div>
         <div className="flex gap-2">
           <button
@@ -398,7 +403,7 @@ export default function DraftAssetDetail({
           resourceType={asset.resourceType}
           rules={rules}
           changeSetId={changeSetId}
-          canManage
+          canManage={!readOnly}
           onChanged={() => {
             setRevision((value) => value + 1);
             onConfigurationChanged?.();
@@ -409,7 +414,7 @@ export default function DraftAssetDetail({
         <EventTriggerManager
           resourceType={asset.resourceType}
           changeSetId={changeSetId}
-          canManage
+          canManage={!readOnly}
           onChanged={() => {
             setRevision((value) => value + 1);
             onConfigurationChanged?.();
@@ -429,12 +434,14 @@ export default function DraftAssetDetail({
           rules={rules}
           rulesError={error}
           rulesLoading={rulesLoading}
+          canManage={!readOnly}
         />
       )}
       {tab === 'source' && (
         <DataSourcePanel
           resourceType={asset.resourceType}
           changeSetId={changeSetId}
+          readOnly={readOnly}
         />
       )}
     </section>

@@ -60,6 +60,47 @@ describe('SandboxSeedManager', () => {
     );
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
+  it('rejects invalid replacement JSON without calling the seed endpoint', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify([seed])));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SandboxSeedManager changeSetId="target" canEdit />);
+    await screen.findByText('Seed 1 · Patient: 2');
+    fireEvent.change(screen.getByLabelText('FHIR Bundle or resource array'), {
+      target: { value: '{"resourceType":"Patient"}' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Load test data' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Provide a FHIR Bundle or an array of FHIR resources',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reset when replay settings change during confirmation', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([seed])))
+      .mockResolvedValueOnce(new Response(JSON.stringify([seed])))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ ...seed, replay: false }])),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    );
+    render(<SandboxSeedManager changeSetId="set-1" canEdit />);
+    await screen.findByText('Seed 1 · Patient: 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset sandbox' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Replay settings changed while confirming',
+    );
+    expect(
+      screen.getByRole('checkbox', { name: 'Replay this seed on reset' }),
+    ).not.toBeChecked();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('$reset')),
+    ).toBe(false);
+  });
   it('copies seeds from another change set and reloads the list', async () => {
     const copied = { ...seed, runId: 'copied-1', label: 'Copied' };
     const fetchMock = vi
@@ -128,6 +169,104 @@ describe('SandboxSeedManager', () => {
       });
   });
 
+  it('retires selected seeds while retaining the other replay settings', async () => {
+    const other = {
+      ...seed,
+      runId: 'other',
+      label: 'Keep',
+      loaded: { Organization: 1 },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([seed, other])))
+      .mockResolvedValueOnce(new Response('{}'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ ...seed, replay: false }, other])),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    );
+    render(<SandboxSeedManager changeSetId="set-1" canEdit />);
+    fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: 'Select Seed 1 · Patient: 2',
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Disable replay for selected' }),
+    );
+    expect(
+      await screen.findByText(/Replay disabled for 1 seed run/),
+    ).toBeInTheDocument();
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'PATCH',
+      body: JSON.stringify({ replay: false }),
+    });
+    const replay = screen.getAllByRole('checkbox', {
+      name: 'Replay this seed on reset',
+    });
+    expect(replay[0]).not.toBeChecked();
+    expect(replay[1]).toBeChecked();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('$reset')),
+    ).toBe(false);
+  });
+
+  it('stops retirement on failure and reloads the partial replay state', async () => {
+    const other = {
+      ...seed,
+      runId: 'other',
+      label: 'Other',
+      loaded: { Organization: 1 },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([seed, other])))
+      .mockResolvedValueOnce(new Response('{}'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'Access denied' }), {
+          status: 403,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ ...seed, replay: false }, other])),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    );
+    const onChanged = vi.fn();
+    render(
+      <SandboxSeedManager changeSetId="set-1" canEdit onChanged={onChanged} />,
+    );
+    fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: 'Select Seed 1 · Patient: 2',
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Select Seed 2 · Organization: 1' }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Disable replay for selected' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'stopped after 1 successful change(s): Access denied',
+    );
+    const replay = screen.getAllByRole('checkbox', {
+      name: 'Replay this seed on reset',
+    });
+    expect(replay[0]).not.toBeChecked();
+    expect(replay[1]).toBeChecked();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('$reset')),
+    ).toBe(false);
+  });
+
   it('requires confirmation before reset and shows replay failures', async () => {
     const fetchMock = vi.fn(
       async (_url: RequestInfo | URL, init?: RequestInit) =>
@@ -162,7 +301,13 @@ describe('SandboxSeedManager', () => {
     );
     await screen.findByText('Seed 1 · Patient: 2');
     fireEvent.click(screen.getByRole('button', { name: 'Reset sandbox' }));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Reset sandbox' }),
+      ).toBeEnabled(),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Reset sandbox' }));
     expect(
       await screen.findByText(
@@ -171,13 +316,35 @@ describe('SandboxSeedManager', () => {
     ).toBeTruthy();
     expect(screen.getByText('Deleted: Patient: 3')).toBeTruthy();
     expect(confirm).toHaveBeenCalledWith(
-      "Delete the sandbox's data and load the seeds again?",
+      expect.stringContaining('Seed 1 · Patient: 2 (Baseline)'),
     );
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/set-1/sandbox/$reset'),
       expect.objectContaining({ method: 'POST' }),
     );
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reset when the current replay list cannot be refreshed', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([seed])))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'Cannot refresh seeds' }), {
+          status: 503,
+        }),
+      );
+    const confirm = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('confirm', confirm);
+    render(<SandboxSeedManager changeSetId="set-1" canEdit />);
+    await screen.findByText('Seed 1 · Patient: 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset sandbox' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Cannot refresh seeds',
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('disables mutations without permission and reports request errors', async () => {

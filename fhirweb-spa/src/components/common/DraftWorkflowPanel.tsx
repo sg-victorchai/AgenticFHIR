@@ -56,6 +56,7 @@ export default function DraftWorkflowPanel({
   rules,
   rulesError,
   rulesLoading,
+  canManage = true,
 }: {
   resourceType: string;
   changeSetId: string;
@@ -65,6 +66,7 @@ export default function DraftWorkflowPanel({
   rules?: AssetBusinessRule[];
   rulesError?: string;
   rulesLoading?: boolean;
+  canManage?: boolean;
 }) {
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
   const [assignment, setAssignment] = useState<string | null | undefined>(
@@ -369,48 +371,50 @@ export default function DraftWorkflowPanel({
             </p>
           ))}
       </div>
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="text-sm">
-          Existing workflow
-          <select
-            value={selected}
-            onChange={(event) => setSelected(event.target.value)}
-            disabled={busy || assignment === undefined}
-            className="mt-1 block max-w-full rounded border border-slate-300 p-2"
+      {canManage && (
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-sm">
+            Existing workflow
+            <select
+              value={selected}
+              onChange={(event) => setSelected(event.target.value)}
+              disabled={busy || assignment === undefined}
+              className="mt-1 block max-w-full rounded border border-slate-300 p-2"
+            >
+              <option value="">Select workflow</option>
+              {assignment &&
+                !workflows.some(
+                  (workflow) => workflow.identifier?.[0]?.value === assignment,
+                ) && <option value={assignment}>{assignment}</option>}
+              {workflows.map((workflow) =>
+                workflow.identifier?.[0]?.value ? (
+                  <option
+                    key={workflow.id || workflow.identifier[0].value}
+                    value={workflow.identifier[0].value}
+                  >
+                    {workflow.title ||
+                      workflow.name ||
+                      workflow.identifier[0].value}
+                  </option>
+                ) : null,
+              )}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={
+              !selected ||
+              selected === assignment ||
+              busy ||
+              assignment === undefined
+            }
+            onClick={() => void assign()}
+            className="rounded border border-cyan-700 px-3 py-2 text-sm disabled:opacity-50"
           >
-            <option value="">Select workflow</option>
-            {assignment &&
-              !workflows.some(
-                (workflow) => workflow.identifier?.[0]?.value === assignment,
-              ) && <option value={assignment}>{assignment}</option>}
-            {workflows.map((workflow) =>
-              workflow.identifier?.[0]?.value ? (
-                <option
-                  key={workflow.id || workflow.identifier[0].value}
-                  value={workflow.identifier[0].value}
-                >
-                  {workflow.title ||
-                    workflow.name ||
-                    workflow.identifier[0].value}
-                </option>
-              ) : null,
-            )}
-          </select>
-        </label>
-        <button
-          type="button"
-          disabled={
-            !selected ||
-            selected === assignment ||
-            busy ||
-            assignment === undefined
-          }
-          onClick={() => void assign()}
-          className="rounded border border-cyan-700 px-3 py-2 text-sm disabled:opacity-50"
-        >
-          Assign to asset
-        </button>
-      </div>
+            Assign to asset
+          </button>
+        </div>
+      )}
     </section>
   );
 }

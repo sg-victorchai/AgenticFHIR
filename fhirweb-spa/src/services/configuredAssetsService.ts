@@ -238,6 +238,8 @@ export interface OnboardingSessionSummary {
   specMarkdown?: string | null;
   entrySkill?: string | null;
   serviceChangeSetId?: string | null;
+  lastToolSuccess?: string | null;
+  lastToolError?: string | null;
   stages?: OnboardingStage[];
   conversation?: Array<{ role?: string; content?: string; message?: string }>;
 }
@@ -250,6 +252,8 @@ type OnboardingSessionDto = OnboardingSessionSummary & {
   updated_at?: string;
   spec_markdown?: string | null;
   entry_skill?: string | null;
+  last_tool_success?: string | null;
+  last_tool_error?: string | null;
 };
 
 const get = async <Result>(
@@ -827,6 +831,8 @@ const normalizeOnboardingSession = (
     updatedAt: session.updatedAt ?? session.updated_at,
     specMarkdown: session.specMarkdown ?? session.spec_markdown,
     entrySkill: session.entrySkill ?? session.entry_skill,
+    lastToolSuccess: session.lastToolSuccess ?? session.last_tool_success,
+    lastToolError: session.lastToolError ?? session.last_tool_error,
   };
 };
 

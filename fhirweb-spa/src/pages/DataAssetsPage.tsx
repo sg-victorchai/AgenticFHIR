@@ -175,8 +175,7 @@ const DataAssetsPage: React.FC = () => {
             Service Marketplace
           </p>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
-            System catalogue of data, APIs, business logic, and workspace for
-            managing onboarding
+            Resource Catalogue and Service Builder
           </h1>
         </div>
         {selected && tab === 'resources' && (

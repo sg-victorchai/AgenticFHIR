@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -652,6 +653,63 @@ describe('configured assets catalog', () => {
     );
   });
 
+  it('does not show historical tool progress when resuming a session', async () => {
+    vi.mocked(listOnboardingSessions).mockResolvedValueOnce([
+      { sessionId: 'purchase-session', status: 'IN_PROGRESS' },
+    ]);
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'purchase-session',
+      status: 'IN_PROGRESS',
+      entityName: 'PurchaseOrder',
+      lastToolError: {
+        error: 'validation',
+        fieldPath: 'quantityOrdered.value',
+        expectedType: 'number',
+        actualValue: '100',
+      },
+    } as never);
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'Resume' }))[0],
+    );
+    await screen.findByText('Configuring PurchaseOrder');
+    expect(
+      screen.queryByRole('region', { name: 'Saved tool progress' }),
+    ).toBeNull();
+  });
+
+  it('resumes structured conversation text without rendering tool calls', async () => {
+    vi.mocked(listOnboardingSessions).mockResolvedValueOnce([
+      { sessionId: 'purchase-session', status: 'IN_PROGRESS' },
+    ]);
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'purchase-session',
+      status: 'IN_PROGRESS',
+      conversation: [
+        { role: 'user', content: 'Update the order' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'Checking the order.' },
+            { type: 'tool_use', name: 'internal_tool' },
+          ],
+        },
+      ],
+    } as never);
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'Resume' }))[0],
+    );
+    expect(await screen.findByText('Checking the order.')).toBeInTheDocument();
+    expect(screen.queryByText(/internal_tool/)).toBeNull();
+  });
+
   it('shows reported stage statuses instead of highlighting the first incomplete phase', async () => {
     vi.mocked(listOnboardingSessions).mockResolvedValue([
       { sessionId: 'purchase-session', status: 'IN_PROGRESS', currentPhase: 1 },
@@ -701,6 +759,57 @@ describe('configured assets catalog', () => {
     expect(
       within(navigation).getByText('APIs', { exact: true }).closest('button'),
     ).toHaveTextContent('Unavailable');
+  });
+
+  it('shows explicitly completed model and API phases without hiding recorded stages', async () => {
+    vi.mocked(listOnboardingSessions).mockResolvedValue([
+      { sessionId: 'purchase-session', status: 'IN_PROGRESS' },
+    ]);
+    vi.mocked(getOnboardingSession).mockResolvedValue({
+      sessionId: 'purchase-session',
+      status: 'IN_PROGRESS',
+      serviceChangeSetId: 'draft-set-1',
+      phaseStatus: {
+        '1': 'complete',
+        '2': 'completed',
+        '3': 'done',
+        '7': 'done',
+      },
+      stages: [
+        { stage: 1, name: 'Model', status: 'NOT_STARTED' },
+        { stage: 2, name: 'APIs', status: 'NOT_STARTED' },
+        { stage: 3, name: 'Data sources', status: 'SKIPPED' },
+        { stage: 7, name: 'Test', status: 'STALE' },
+      ],
+    });
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'Resume' }))[0],
+    );
+    const navigation = await screen.findByRole('navigation', {
+      name: 'Onboarding phases',
+    });
+    await vi.waitFor(() => {
+      for (const label of ['Model', 'APIs']) {
+        const button = within(navigation)
+          .getByText(label, { exact: true })
+          .closest('button')!;
+        expect(button).toHaveTextContent('AI phase complete');
+        expect(button).toHaveAttribute(
+          'title',
+          'AI phase: Complete · NOT_STARTED',
+        );
+      }
+    });
+    expect(
+      within(navigation).getByText('Data Sources').closest('button'),
+    ).toHaveTextContent('Skipped');
+    expect(
+      within(navigation).getByText('Test', { exact: true }).closest('button'),
+    ).toHaveTextContent('Stale');
   });
 
   it.each([
@@ -773,6 +882,253 @@ describe('configured assets catalog', () => {
     });
   });
 
+  it('preserves each assistant message in an onboarding turn', async () => {
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      async (_sessionId, _message, onEvent) => {
+        onEvent({ type: 'token', data: 'Checking the resource definitions.' });
+        onEvent({ type: 'token', data: 'Updating the search parameters.' });
+        onEvent({ type: 'token', data: 'The changes are partially complete.' });
+        onEvent({ type: 'done', data: '' });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(
+      await screen.findByText('The changes are partially complete.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Checking the resource definitions.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Updating the search parameters.'),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    'Session timed out after 600 seconds.',
+    'Session reached max turns (200).',
+  ])('warns when the server ends a turn with %s', async (outcome) => {
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      async (_sessionId, _message, onEvent) => {
+        onEvent({ type: 'token', data: 'Checking the order.' });
+        onEvent({ type: 'token', data: outcome });
+        onEvent({ type: 'done', data: '' });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The AI turn ended before completion',
+    );
+    expect(screen.getByText(outcome)).toBeInTheDocument();
+    expect(screen.getByText('Checking the order.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Refresh session' }),
+    ).toBeInTheDocument();
+    expect(sendOnboardingMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['timed_out', 'timed out before completion'],
+    ['max_turns', 'maximum number of steps before completion'],
+    ['unexpected', 'outcome is unrecognized'],
+  ])('shows the %s turn outcome as incomplete', async (outcome, warning) => {
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      async (_sessionId, _message, onEvent) => {
+        onEvent({ type: 'token', data: 'Checking the order.' });
+        onEvent({ type: 'done', data: outcome });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(warning);
+    expect(screen.getByText('Checking the order.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Refresh session' }),
+    ).toBeInTheDocument();
+    expect(sendOnboardingMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides historical tool progress after a completed turn', async () => {
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'new-onboarding-session',
+      status: 'IN_PROGRESS',
+      entityName: 'PurchaseOrder',
+      lastToolSuccess: 'update_resource',
+      lastToolError: 'quantityOrdered.value must be numeric',
+    });
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      async (_sessionId, _message, onEvent) => {
+        onEvent({ type: 'done', data: 'completed' });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Configuring PurchaseOrder');
+    expect(
+      screen.queryByRole('region', { name: 'Saved tool progress' }),
+    ).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('recovers a stalled turn without automatically resending the request', async () => {
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      (_sessionId, _message, onEvent, signal) => {
+        onEvent({ type: 'token', data: 'Checking the order.' });
+        return new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          );
+        });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45001);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The AI connection stopped responding',
+      );
+      expect(screen.getByText('Checking the order.')).toBeInTheDocument();
+      expect(sendOnboardingMessage).toHaveBeenCalledTimes(1);
+      vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+        sessionId: 'new-onboarding-session',
+        status: 'IN_PROGRESS',
+        currentPhase: 1,
+        lastToolSuccess: 'update_resource',
+        lastToolError: 'Validation failed',
+        conversation: [
+          { role: 'user', content: 'Update the order' },
+          { role: 'assistant', content: 'Saved final response.' },
+        ],
+      });
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Refresh session' }),
+        );
+      });
+      expect(screen.getByText('Checking the order.')).toBeInTheDocument();
+      expect(screen.getByText('Saved final response.')).toBeInTheDocument();
+      expect(
+        screen.getByRole('region', { name: 'Saved tool progress' }),
+      ).toHaveTextContent('Last tool error: Validation failed');
+      expect(sendOnboardingMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps waiting while the message stream receives heartbeats', async () => {
+    let emit: ((event: { type: string; data: string }) => void) | undefined;
+    let finish: (() => void) | undefined;
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      (_sessionId, _message, onEvent) => {
+        emit = onEvent;
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+        emit?.({ type: 'ping', data: '' });
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(
+        screen.getByRole('status', { name: 'AI is thinking' }),
+      ).toBeInTheDocument();
+      await act(async () => {
+        emit?.({ type: 'done', data: '' });
+        finish?.();
+      });
+      expect(
+        screen.queryByRole('status', { name: 'AI is thinking' }),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('formats assistant Markdown and hides internal tool call/results', async () => {
     vi.mocked(getOnboardingSession).mockResolvedValue({
       sessionId: 'new-onboarding-session',
@@ -813,6 +1169,11 @@ describe('configured assets catalog', () => {
       {
         target: { value: 'Create a BusinessApplication resource' },
       },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
@@ -1009,11 +1370,11 @@ describe('configured assets catalog', () => {
       }),
     ).toBeTruthy();
     const dataAssetsIntro = screen.getByText(
-      /Data Foundry provides a governed foundation/,
+      /Service Builder helps you organize and manage trusted business data/,
     );
     expect(dataAssetsIntro).toBeTruthy();
     expect(dataAssetsIntro.textContent).toContain(
-      'The platform normalizes terminology to create a semantic ontology layer',
+      'help applications and AI agents understand and use data consistently',
     );
     expect(screen.getByText('Disabled')).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox'), {
@@ -1026,7 +1387,7 @@ describe('configured assets catalog', () => {
       screen.getByRole('button', { name: 'View Encounter configuration' }),
     );
     expect(
-      screen.queryByText(/Data Foundry provides a governed foundation/),
+      screen.queryByText(/Service Builder helps you organize and manage trusted business data/),
     ).toBeNull();
     expect(await screen.findByText('Embedding model: bge-m3')).toBeTruthy();
     expect(screen.queryByText('incorrect-stage')).toBeNull();

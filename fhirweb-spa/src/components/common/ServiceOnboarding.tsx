@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import AiBrandIcon from './AiBrandIcon';
+import { draftStageEvidence } from './OnboardingResourceProgress';
 import DataSourcePanel from './DataSourcePanel';
 import { MarkdownMessageContent } from './AgentResponseFormatter';
 import {
@@ -130,6 +131,9 @@ const completionChanges = (text: string) =>
     .filter((line) => /^[•*+-]\s+/.test(line))
     .map((line) => line.replace(/^[•*+-]\s+/, '').replace(/[`*]/g, ''));
 
+const toolProgressText = (value: unknown) =>
+  typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+
 const wait = (milliseconds: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
     const timeout = setTimeout(resolve, milliseconds);
@@ -147,7 +151,26 @@ const conversationMessages = (
   session: OnboardingSessionSummary,
 ): ChatMessage[] =>
   (session.conversation || []).flatMap((message) => {
-    const content = message.content || message.message;
+    const rawContent: unknown = message.content || message.message;
+    const content =
+      typeof rawContent === 'string'
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent
+              .flatMap((block: unknown) => {
+                if (
+                  block &&
+                  typeof block === 'object' &&
+                  'type' in block &&
+                  block.type === 'text' &&
+                  'text' in block &&
+                  typeof block.text === 'string'
+                )
+                  return [block.text];
+                return [];
+              })
+              .join('\n')
+          : '';
     const role = message.role?.toLowerCase();
     if (
       !content ||
@@ -202,6 +225,9 @@ export default function ServiceOnboarding({
 }) {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [session, setSession] = useState<OnboardingSessionSummary | null>(null);
+  const [draftEvidence, setDraftEvidence] = useState<ReturnType<
+    typeof draftStageEvidence
+  > | null>(null);
   const [showSessionHistory, setShowSessionHistory] =
     useState(!startImmediately);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -226,7 +252,9 @@ export default function ServiceOnboarding({
   const [notice, setNotice] = useState<string | null>(null);
   const [badges, setBadges] = useState<string[]>([]);
   const [turnText, setTurnText] = useState('');
-  const responseTimer = useRef<number | null>(null);
+  const activeTurn = useRef<AbortController | null>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const followTranscript = useRef(true);
   const autoStartRequested = useRef(false);
   const sessionId = session?.sessionId;
   const entrySkill = session?.entrySkill || launch?.entrySkill || '';
@@ -248,6 +276,35 @@ export default function ServiceOnboarding({
   const isReconcile = context === 'reconcile';
   const activeReconcilePhase =
     launch?.phase || reconcileSkillPhases[entrySkill] || phase;
+
+  useEffect(() => {
+    let active = true;
+    setDraftEvidence(null);
+    if (session?.serviceChangeSetId) {
+      void getServiceChangeSet(session.serviceChangeSetId)
+        .then(({ data }) => {
+          if (active) setDraftEvidence(draftStageEvidence(data.items || []));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
+  useEffect(
+    () => () => {
+      activeTurn.current?.abort();
+      activeTurn.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    if (transcript && followTranscript.current)
+      transcript.scrollTop = transcript.scrollHeight;
+  }, [messages, sending]);
 
   useEffect(() => {
     if (session || !showSessionHistory) return;
@@ -508,7 +565,10 @@ export default function ServiceOnboarding({
     void resume(initialSessionId);
   }, [initialSessionId]);
 
-  const refreshSessionAfterTurn = async (targetSessionId = sessionId) => {
+  const refreshSessionAfterTurn = async (
+    targetSessionId = sessionId,
+    incomplete = false,
+  ) => {
     if (!targetSessionId) return;
     try {
       const refreshed = await getOnboardingSession(targetSessionId);
@@ -518,37 +578,64 @@ export default function ServiceOnboarding({
     } catch (failure) {
       setError(
         failure instanceof Error
-          ? `Message completed, but session state could not be refreshed: ${failure.message}`
-          : 'Message completed, but session state could not be refreshed.',
+          ? `${incomplete ? 'The turn ended' : 'Message completed'}, but session state could not be refreshed: ${failure.message}`
+          : `${incomplete ? 'The turn ended' : 'Message completed'}, but session state could not be refreshed.`,
       );
     }
   };
 
   const streamTurn = async (message: string, targetSessionId = sessionId) => {
-    if (!targetSessionId) return;
+    if (!targetSessionId || activeTurn.current) return;
     setSending(true);
     setSlowTurn(false);
     setSessionError(null);
     setError(null);
+    setBadges([]);
+    setTurnText('');
     let assistantText = '';
     let turnCompleted = false;
     let turnFailed = false;
+    let turnLimitReached = false;
+    let stalled = false;
     const controller = new AbortController();
-    responseTimer.current = window.setTimeout(
+    activeTurn.current = controller;
+    const responseTimer = window.setTimeout(
       () => {
         setSlowTurn(true);
       },
       isStorage ? 120000 : 30000,
     );
+    let inactivityTimer: number | undefined;
+    const resetInactivityTimer = () => {
+      window.clearTimeout(inactivityTimer);
+      inactivityTimer = window.setTimeout(() => {
+        stalled = true;
+        controller.abort();
+      }, 45000);
+    };
+    resetInactivityTimer();
     try {
       await sendOnboardingMessage(
         targetSessionId,
         message,
         (event) => {
+          if (controller.signal.aborted || activeTurn.current !== controller)
+            return;
+          resetInactivityTimer();
           if (event.type === 'ping') return;
           if (event.type === 'token') {
             if (!event.data.replace(/\u200b/g, '').trim()) return;
             if (isInternalToolMessage(event.data)) return;
+            if (
+              /^Session (?:timed out after \d+ seconds|reached max turns \(\d+\))\.$/.test(
+                event.data.trim(),
+              )
+            ) {
+              turnLimitReached = true;
+              setSessionError(
+                'The AI turn ended before completion. Changes may have been partially applied; refresh the session and check the onboarding set and test results before continuing.',
+              );
+            }
             assistantText = event.data;
             const detectedBadges = tokenBadges(event.data, context);
             if (detectedBadges.length)
@@ -556,16 +643,10 @@ export default function ServiceOnboarding({
                 ...new Set([...current, ...detectedBadges]),
               ]);
             setTurnText(assistantText);
-            setMessages((current) => {
-              const lastMessage = current[current.length - 1];
-              const assistantTurn = {
-                role: 'assistant' as const,
-                content: event.data,
-              };
-              return lastMessage?.role === 'assistant'
-                ? [...current.slice(0, -1), assistantTurn]
-                : [...current, assistantTurn];
-            });
+            setMessages((current) => [
+              ...current,
+              { role: 'assistant', content: event.data },
+            ]);
           } else if (
             event.type === 'phase' ||
             event.type === 'servicechangeset'
@@ -578,39 +659,64 @@ export default function ServiceOnboarding({
               .catch(() => undefined);
           } else if (event.type === 'done') {
             turnCompleted = true;
-            setSending(false);
-            if (responseTimer.current)
-              window.clearTimeout(responseTimer.current);
-            responseTimer.current = null;
-            void refreshSessionAfterTurn(targetSessionId);
+            const outcome = event.data.trim();
+            const incomplete =
+              turnLimitReached ||
+              turnFailed ||
+              (outcome !== '' && outcome !== 'completed');
+            if (!turnFailed && outcome === 'timed_out') {
+              setSessionError(
+                'The AI turn timed out before completion. Changes may have been partially applied; refresh the session and check the onboarding set and test results before continuing.',
+              );
+            } else if (!turnFailed && outcome === 'max_turns') {
+              setSessionError(
+                'The AI turn reached its maximum number of steps before completion. Changes may have been partially applied; refresh the session and check the onboarding set and test results before continuing.',
+              );
+            } else if (!turnFailed && outcome && outcome !== 'completed') {
+              setSessionError(
+                'The AI turn outcome is unrecognized. Refresh the session and check the onboarding set and test results before continuing.',
+              );
+            }
+            void refreshSessionAfterTurn(targetSessionId, incomplete);
           } else if (event.type === 'error') {
             turnFailed = true;
             setSessionError(
-              event.data || 'The AI could not complete this turn.',
+              `${event.data || 'The AI could not complete this turn.'} Refresh the session and check its results before sending another request.`,
             );
-            setSending(false);
-            if (responseTimer.current)
-              window.clearTimeout(responseTimer.current);
-            responseTimer.current = null;
           }
         },
         controller.signal,
       );
-      if (!turnCompleted && !turnFailed && !controller.signal.aborted) {
+      if (controller.signal.aborted && activeTurn.current === controller) {
         setSessionError(
-          'The AI stream ended before the turn completed. Retry the last message.',
+          `${stalled ? 'The AI connection stopped responding.' : 'Stopped waiting for the AI response.'} The server may still be working; refresh the session and check its results before sending another request.`,
         );
-        setSending(false);
+      } else if (
+        !turnCompleted &&
+        !turnFailed &&
+        !turnLimitReached &&
+        !controller.signal.aborted
+      ) {
+        setSessionError(
+          'The AI stream ended before the turn completed. The server may still be working; refresh the session and check its results before sending another request.',
+        );
       }
     } catch (failure) {
-      setSessionError(
-        failure instanceof Error ? failure.message : 'Unable to send message.',
-      );
-      setSending(false);
+      if (activeTurn.current === controller) {
+        setSessionError(
+          controller.signal.aborted
+            ? `${stalled ? 'The AI connection stopped responding.' : 'Stopped waiting for the AI response.'} The server may still be working; refresh the session and check its results before sending another request.`
+            : `${failure instanceof Error ? failure.message : 'Unable to send message.'} The server may still be working; refresh the session and check its results before sending another request.`,
+        );
+      }
     } finally {
-      setSlowTurn(false);
-      if (responseTimer.current) window.clearTimeout(responseTimer.current);
-      responseTimer.current = null;
+      window.clearTimeout(responseTimer);
+      window.clearTimeout(inactivityTimer);
+      if (activeTurn.current === controller) {
+        activeTurn.current = null;
+        setSlowTurn(false);
+        setSending(false);
+      }
     }
   };
 
@@ -626,13 +732,51 @@ export default function ServiceOnboarding({
     await streamTurn(content, activeSessionId);
   };
 
-  const retryLastMessage = async () => {
+  const refreshInterruptedTurn = async () => {
     if (!sessionId) return;
-    const last = [...messages]
-      .reverse()
-      .find((message) => message.role === 'user');
-    if (!last) return;
-    await streamTurn(last.content);
+    setBusy(true);
+    try {
+      const refreshed = await getOnboardingSession(sessionId);
+      const history = conversationMessages(refreshed);
+      setSession(refreshed);
+      setPhase(refreshed.currentPhase || 1);
+      setComplete(refreshed.status === 'COMPLETED');
+      setMessages((current) => {
+        const lastUser = [...current]
+          .reverse()
+          .find((entry) => entry.role === 'user');
+        if (!lastUser) return current;
+        const historyIndex = history
+          .map(
+            (entry) =>
+              entry.role === 'user' && entry.content === lastUser.content,
+          )
+          .lastIndexOf(true);
+        if (historyIndex < 0) return current;
+        const currentIndex = current.lastIndexOf(lastUser);
+        const existing = current.slice(currentIndex + 1);
+        const missing = history
+          .slice(historyIndex + 1)
+          .filter(
+            (entry) =>
+              entry.role === 'assistant' &&
+              !existing.some(
+                (saved) =>
+                  saved.role === 'assistant' && saved.content === entry.content,
+              ),
+          );
+        return [...current, ...missing];
+      });
+      setSessionError(
+        'Session refreshed. The server may still be working; check the conversation and onboarding set before sending another request.',
+      );
+    } catch (failure) {
+      setSessionError(
+        `Unable to refresh the session: ${failure instanceof Error ? failure.message : 'Request failed.'} The server may still be working.`,
+      );
+    } finally {
+      setBusy(false);
+    }
   };
 
   const pause = async () => {
@@ -779,7 +923,7 @@ export default function ServiceOnboarding({
               (isRuleAuthoring ? (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || sending}
                   onClick={() => void finishRuleAuthoring()}
                   className="rounded border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                 >
@@ -788,7 +932,7 @@ export default function ServiceOnboarding({
               ) : (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || sending}
                   onClick={() => void pause()}
                   className="rounded border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                 >
@@ -814,7 +958,21 @@ export default function ServiceOnboarding({
               const stage = session?.stages?.find(
                 (item) => item.stage === number,
               );
-              const completedPhase = stage?.status === 'DONE';
+              const phaseStatus = session?.phaseStatus?.[String(number)];
+              const phaseComplete =
+                number <= 2 &&
+                (!stage?.status || stage.status === 'NOT_STARTED') &&
+                typeof phaseStatus === 'string' &&
+                /^(complete|completed|done)$/i.test(phaseStatus.trim());
+              const completedPhase = stage?.status === 'DONE' || phaseComplete;
+              const drafted =
+                !completedPhase &&
+                stage?.status === 'NOT_STARTED' &&
+                (number === 1
+                  ? draftEvidence?.model
+                  : number === 2
+                    ? draftEvidence?.apis
+                    : false);
               const updating = isReconcile && number === activeReconcilePhase;
               const inProgress = stage?.status === 'IN_PROGRESS';
               return (
@@ -838,6 +996,10 @@ export default function ServiceOnboarding({
                   }}
                   className="flex flex-1 items-center gap-1.5 text-left disabled:cursor-default"
                   title={[
+                    phaseComplete ? 'AI phase: Complete' : undefined,
+                    drafted
+                      ? 'Draft definitions found; recorded stage needs review'
+                      : undefined,
                     stage?.status,
                     stage?.summary,
                     ...(stage?.blockers || []),
@@ -866,7 +1028,11 @@ export default function ServiceOnboarding({
                       {updating ? ' Updating' : ''}
                     </span>
                     <span className="block text-slate-500">
-                      {stageStatusLabel(stage?.status)}
+                      {phaseComplete
+                        ? 'AI phase complete'
+                        : drafted
+                          ? 'Drafted · review'
+                          : stageStatusLabel(stage?.status)}
                     </span>
                   </span>
                   {index < phaseItems.length - 1 && (
@@ -886,6 +1052,13 @@ export default function ServiceOnboarding({
           </p>
         )}
         <div
+          ref={transcriptRef}
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            followTranscript.current =
+              element.scrollHeight - element.scrollTop - element.clientHeight <
+              40;
+          }}
           className="mb-3 max-h-[60vh] min-h-48 space-y-2 overflow-auto border-y border-slate-200 py-3"
           aria-live="polite"
         >
@@ -952,17 +1125,44 @@ export default function ServiceOnboarding({
             {sessionError}{' '}
             <button
               type="button"
-              disabled={sending}
-              onClick={() => void retryLastMessage()}
+              disabled={sending || busy}
+              onClick={() => void refreshInterruptedTurn()}
               className="ml-2 underline"
             >
-              Retry
+              Refresh session
             </button>
           </div>
         )}
+        {sessionError &&
+          (session?.lastToolSuccess || session?.lastToolError) && (
+            <section
+              aria-label="Saved tool progress"
+              className="mb-3 border-l-4 border-slate-300 bg-slate-50 p-3 text-sm text-slate-800"
+            >
+              <h3 className="font-semibold">Saved tool progress</h3>
+              {session.lastToolSuccess && (
+                <p className="break-words">
+                  Last successful tool:{' '}
+                  {toolProgressText(session.lastToolSuccess)}
+                </p>
+              )}
+              {session.lastToolError && (
+                <p className="whitespace-pre-wrap break-words">
+                  Last tool error: {toolProgressText(session.lastToolError)}
+                </p>
+              )}
+            </section>
+          )}
         {slowTurn && sending && (
           <p role="status" className="mb-3 text-sm text-amber-800">
-            The AI is still working. Please wait for this turn to finish.
+            The AI is still working. Please wait for this turn to finish.{' '}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => activeTurn.current?.abort()}
+            >
+              Stop waiting
+            </button>
           </p>
         )}
         {session?.serviceChangeSetId && (

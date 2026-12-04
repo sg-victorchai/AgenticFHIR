@@ -36,6 +36,7 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
   const [seedInput, setSeedInput] = useState('');
   const [notice, setNotice] = useState('');
   const [copyResult, setCopyResult] = useState('');
+  const [selectedSeeds, setSelectedSeeds] = useState<string[]>([]);
   const generation = useRef(0);
   const callback = useRef(onChanged);
   callback.current = onChanged;
@@ -78,8 +79,21 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
       );
       callback.current?.();
     } catch (failure) {
-      if (generation.current === requestGeneration)
-        setError(errorText(failure));
+      if (generation.current !== requestGeneration) return;
+      try {
+        const currentSeeds = await getSandboxSeeds(changeSetId);
+        if (generation.current !== requestGeneration) return;
+        setSeeds(currentSeeds);
+        setError(
+          `${errorText(failure)}. Review the refreshed replay state before resetting.`,
+        );
+      } catch {
+        if (generation.current !== requestGeneration) return;
+        setLoaded(false);
+        setError(
+          `${errorText(failure)}. Could not refresh seeds; reopen seed management before resetting.`,
+        );
+      }
     } finally {
       if (generation.current === requestGeneration) setBusy(false);
     }
@@ -93,6 +107,14 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
     setNotice('');
     try {
       const data: unknown = JSON.parse(seedInput);
+      if (
+        !Array.isArray(data) &&
+        (!data ||
+          typeof data !== 'object' ||
+          (data as Record<string, unknown>).resourceType !== 'Bundle')
+      ) {
+        throw new Error('Provide a FHIR Bundle or an array of FHIR resources.');
+      }
       await seedSandbox(
         changeSetId,
         Array.isArray(data) ? { resources: data } : { bundle: data },
@@ -112,19 +134,100 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
     }
   };
 
-  const reset = async () => {
+  const retireSelected = async () => {
+    if (!canEdit || !loaded || busy || !selectedSeeds.length) return;
+    const targets = seeds.filter(
+      (item) => selectedSeeds.includes(item.runId) && item.replay !== false,
+    );
     if (
-      !canEdit ||
-      !loaded ||
-      busy ||
-      !window.confirm("Delete the sandbox's data and load the seeds again?")
+      !targets.length ||
+      !window.confirm(
+        `Disable replay for ${targets.length} selected seed run(s)? Their records will be retained. Sandbox resources are not removed until reset.`,
+      )
     )
       return;
+    const requestGeneration = generation.current;
+    let updated = 0;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      for (const item of targets) {
+        await updateSandboxSeed(changeSetId, item.runId, { replay: false });
+        if (generation.current !== requestGeneration) return;
+        updated += 1;
+      }
+      const currentSeeds = await getSandboxSeeds(changeSetId);
+      if (generation.current !== requestGeneration) return;
+      setSeeds(currentSeeds);
+      setSelectedSeeds([]);
+      setNotice(
+        `Replay disabled for ${updated} seed run(s). Seed records are retained.`,
+      );
+    } catch (failure) {
+      if (generation.current !== requestGeneration) return;
+      try {
+        const currentSeeds = await getSandboxSeeds(changeSetId);
+        if (generation.current !== requestGeneration) return;
+        setSeeds(currentSeeds);
+        setSelectedSeeds([]);
+        setError(
+          `Replay update stopped after ${updated} successful change(s): ${errorText(failure)}. Review the refreshed list before resetting.`,
+        );
+      } catch {
+        if (generation.current !== requestGeneration) return;
+        setLoaded(false);
+        setError(
+          `Replay update stopped after ${updated} successful change(s): ${errorText(failure)}. Could not refresh seeds; reopen seed management before resetting.`,
+        );
+      }
+    } finally {
+      if (generation.current === requestGeneration) {
+        if (updated) callback.current?.();
+        setBusy(false);
+      }
+    }
+  };
+
+  const reset = async () => {
+    if (!canEdit || !loaded || busy) return;
     const requestGeneration = generation.current;
     setBusy(true);
     setError('');
     setResult(null);
     try {
+      const currentSeeds = await getSandboxSeeds(changeSetId);
+      if (generation.current !== requestGeneration) return;
+      setSeeds(currentSeeds);
+      const enabled = currentSeeds.flatMap((item, index) =>
+        item.replay !== false
+          ? [
+              `${generatedSeedName(item.loaded, index)} (${item.label || item.runId})`,
+            ]
+          : [],
+      );
+      if (
+        !window.confirm(
+          `Reset deletes all non-definitional sandbox resources. Saved seed records and test cases are retained.\n\nSeeds to replay:\n${enabled.length ? enabled.join('\n') : 'None'}\n\nContinue?`,
+        )
+      )
+        return;
+      const verifiedSeeds = await getSandboxSeeds(changeSetId);
+      if (generation.current !== requestGeneration) return;
+      const replayKey = (items: SandboxSeed[]) =>
+        items
+          .filter((item) => item.replay !== false)
+          .map((item) => item.runId)
+          .sort()
+          .join('\n');
+      if (replayKey(currentSeeds) !== replayKey(verifiedSeeds)) {
+        setSeeds(verifiedSeeds);
+        setError(
+          'Replay settings changed while confirming. Review the refreshed list and confirm the reset again.',
+        );
+        return;
+      }
+      setSeeds(verifiedSeeds);
       const response = await resetSandbox(changeSetId);
       if (generation.current !== requestGeneration) return;
       setResult(response);
@@ -173,8 +276,10 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
         </button>
       </div>
       <p className="text-sm text-slate-600">
-        Seed records load directly into this sandbox. Resetting the sandbox
-        removes its data, then reloads seeds marked for replay.
+        Seed records are retained as evidence. Disable replay for obsolete
+        seeds, then load replacement data. Reset removes all non-definitional
+        sandbox resources and reloads enabled seeds; saved test cases are
+        retained.
       </p>
       {!changeSetId.trim() && (
         <p role="status">An onboarding set is required.</p>
@@ -192,6 +297,10 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
       )}
       {canEdit && (
         <div className="space-y-2">
+          <p className="text-sm text-slate-600">
+            Loading replacement data writes it to the sandbox immediately.
+            Provide a Bundle or resource array matching the updated definitions.
+          </p>
           <label className="block text-sm">
             FHIR Bundle or resource array
             <textarea
@@ -212,6 +321,16 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
         </div>
       )}
       {loaded && seeds.length === 0 && <p>No seeds.</p>}
+      {canEdit && seeds.some((item) => item.replay !== false) && (
+        <button
+          type="button"
+          disabled={!loaded || busy || !selectedSeeds.length}
+          onClick={() => void retireSelected()}
+          className="rounded border border-slate-300 px-3 py-1 text-sm disabled:opacity-50"
+        >
+          Disable replay for selected
+        </button>
+      )}
       <ul className="space-y-3">
         {seeds.map((seed, index) => (
           <li
@@ -223,15 +342,35 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
                 <h4 className="break-words font-medium">
                   {generatedSeedName(seed.loaded, index)}
                 </h4>
+                {seed.label && (
+                  <p className="break-words text-sm">{seed.label}</p>
+                )}
                 <p className="break-all text-xs text-slate-500">
                   Run ID: {seed.runId}
                 </p>
               </div>
+              {canEdit && seed.replay !== false && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={selectedSeeds.includes(seed.runId)}
+                    disabled={!loaded || busy}
+                    onChange={(event) =>
+                      setSelectedSeeds((current) =>
+                        event.target.checked
+                          ? [...current, seed.runId]
+                          : current.filter((id) => id !== seed.runId),
+                      )
+                    }
+                  />
+                  Select {generatedSeedName(seed.loaded, index)}
+                </label>
+              )}
               <label className="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={seed.replay !== false}
-                  disabled={!canEdit || busy}
+                  disabled={!canEdit || !loaded || busy}
                   onChange={(event) =>
                     void saveReplay(seed, event.target.checked)
                   }
@@ -290,6 +429,17 @@ function Manager({ changeSetId, canEdit, onChanged }: SandboxSeedManagerProps) {
           className="space-y-2 border-t border-slate-200 pt-3"
         >
           <h4 className="font-semibold">Reset result</h4>
+          {result.replayed.some(
+            (replay) =>
+              replay.status < 200 ||
+              replay.status >= 300 ||
+              replay.error != null,
+          ) && (
+            <p role="alert" className="text-sm text-rose-700">
+              One or more seeds failed to replay. Review the results before
+              running tests.
+            </p>
+          )}
           <p className="break-all text-sm">Run: {result.resetRunId}</p>
           <p className="text-sm">Deleted: {countsText(result.deleted)}</p>
           {result.replayed.length === 0 ? (

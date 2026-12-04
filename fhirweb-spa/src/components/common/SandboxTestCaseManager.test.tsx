@@ -121,6 +121,19 @@ describe('sandbox test case service', () => {
 });
 
 describe('SandboxTestCaseManager', () => {
+  it('emphasizes failed cases in red and bold', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async (_url: RequestInfo | URL) =>
+          new Response(JSON.stringify([{ ...testCase, lastResult: 'FAILED' }])),
+      ),
+    );
+    render(<SandboxTestCaseManager changeSetId="draft" canEdit />);
+    const result = await screen.findByText('FAILED');
+    expect(result).toHaveClass('font-bold', 'text-rose-700');
+  });
+
   it('shows case details and returns focus when the editor is dismissed', async () => {
     vi.stubGlobal(
       'fetch',
@@ -143,10 +156,9 @@ describe('SandboxTestCaseManager', () => {
     const edit = screen.getByRole('button', { name: 'Edit' });
     edit.focus();
     fireEvent.click(edit);
-    const editor = await screen.findByLabelText(
-      'Test payload for test/1 (JSON)',
-    );
-    expect(editor).toHaveFocus();
+    expect(
+      await screen.findByLabelText('Request body (JSON, optional)'),
+    ).toHaveFocus();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(edit).toHaveFocus();
@@ -171,28 +183,93 @@ describe('SandboxTestCaseManager', () => {
     const input = await screen.findByLabelText('Purpose');
     expect(input).toHaveValue('Original');
     fireEvent.change(input, { target: { value: 'Verify patient creation' } });
-    expect(
-      JSON.parse(
-        (
-          screen.getByLabelText(
-            'Test payload for test/1 (JSON)',
-          ) as HTMLTextAreaElement
-        ).value,
-      ).description,
-    ).toBe('Verify patient creation');
     fireEvent.click(screen.getByRole('button', { name: 'Save test' }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringContaining('/draft/tests/test%2F1'),
         expect.objectContaining({
           method: 'PUT',
-          body: JSON.stringify({
-            ...testCase,
-            description: 'Verify patient creation',
-          }),
+          body: expect.stringContaining('Verify patient creation'),
         }),
       ),
     );
+  });
+
+  it('edits pre-condition, request input, and expected output as separate fields', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Response(
+          JSON.stringify(
+            init?.method === 'PUT'
+              ? {}
+              : String(_url).endsWith('/test%2F1')
+                ? testCase
+                : [testCase],
+          ),
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SandboxTestCaseManager changeSetId="draft" canEdit />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+
+    fireEvent.change(await screen.findByLabelText('Purpose'), {
+      target: { value: 'Reject an over-order receipt' },
+    });
+    fireEvent.change(screen.getByLabelText('Pre-condition (manual setup)'), {
+      target: {
+        value: 'PurchaseOrder/po-submitted has 100 tablets on line-1.',
+      },
+    });
+    fireEvent.change(screen.getByLabelText('FHIR path'), {
+      target: { value: '/fhir/r5/PurchaseOrderReceipt' },
+    });
+    fireEvent.change(screen.getByLabelText('Request body (JSON, optional)'), {
+      target: {
+        value: JSON.stringify(
+          {
+            resourceType: 'PurchaseOrderReceipt',
+            receiptLine: [{ quantityReceived: { value: 150 } }],
+          },
+          null,
+          2,
+        ),
+      },
+    });
+    fireEvent.change(screen.getByLabelText('HTTP status'), {
+      target: { value: '422' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save test' }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/draft/tests/test%2F1'),
+        expect.objectContaining({ method: 'PUT' }),
+      ),
+    );
+    const saved = JSON.parse(
+      String(
+        fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')?.[1]
+          ?.body,
+      ),
+    );
+    expect(saved.description).toBe(
+      'Reject an over-order receipt\n\nPre-condition (manual; not executed):\nPurchaseOrder/po-submitted has 100 tablets on line-1.',
+    );
+    expect(saved.request).toMatchObject({
+      method: 'POST',
+      path: '/fhir/r5/PurchaseOrderReceipt',
+      body: {
+        resourceType: 'PurchaseOrderReceipt',
+        receiptLine: [{ quantityReceived: { value: 150 } }],
+      },
+      custom: { flag: true },
+    });
+    expect(saved.expect).toMatchObject({
+      status: 422,
+      diagnosticsContains: 'done',
+      fields: { 'subject.reference': 'Patient/1' },
+      captures: [{ channel: 'rest-hook', target: 'here' }],
+    });
   });
 
   it('fetches the full test before editing, validates JSON and ID, and saves all fields', async () => {
@@ -221,8 +298,9 @@ describe('SandboxTestCaseManager', () => {
     expect(
       await screen.findByRole('dialog', { name: 'Edit test case test/1' }),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Advanced test payload (JSON)'));
     const editor = await screen.findByLabelText(
-      'Test payload for test/1 (JSON)',
+      'Advanced test payload for test/1 (JSON)',
     );
     expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual(testCase);
     fireEvent.change(editor, { target: { value: '{' } });
@@ -262,7 +340,7 @@ describe('SandboxTestCaseManager', () => {
       body: JSON.stringify(updated),
     });
     expect(
-      screen.queryByLabelText('Test payload for test/1 (JSON)'),
+      screen.queryByLabelText('Advanced test payload for test/1 (JSON)'),
     ).toBeNull();
   });
 
