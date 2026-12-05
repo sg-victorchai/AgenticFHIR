@@ -14,7 +14,7 @@
 - Preserve SPA navigation, OIDC login, FHIR and agent API access, server-sent events (SSE), and WebSocket voice input where those features are deployed.
 - Provide operational procedures, security requirements and acceptance checks.
 
-This design assumes one Linux host running NGINX, a No-IP free Dynamic DNS hostname and existing FHIR/agent and identity services. Ubuntu with systemd is used in examples; adapt installation and service management to the actual host. The public hostname, host OS, network topology, backend endpoints and identity provider are **not yet confirmed**. Examples use `yourapp.ddns.net`; replace it throughout with the registered hostname.
+The preferred proof-of-concept design runs NGINX in a Linux container on Docker Desktop for Windows, alongside the existing `agentic-services` Compose stack and Keycloak. Direct installation in WSL 2 remains an alternative (section 5.1). The actual public hostname, router/firewall configuration and enabled application features remain **unconfirmed**. Examples use `yourapp.ddns.net`; replace it throughout with the registered hostname.
 
 This is a proof-of-concept design, **not approval to expose real patient information**. A clinical deployment requires a separate security, privacy, authorization and operational review. NGINX, No-IP and TLS do not themselves provide application authorization.
 
@@ -29,6 +29,14 @@ This is a proof-of-concept design, **not approval to expose real patient informa
 - SSE uses `/api/events/stream`; realtime speech uses `/api/agentbuilder/ws-ticket` and `/ws/agentbuilder/stt`. The WebSocket ticket is a short-lived query parameter and must not be logged.
 - `vite.config.ts` currently enables production source maps. Decide whether to generate them privately; at minimum, do not publish `.map` files or expose them through NGINX.
 
+### Existing backend and identity stack
+
+The inspected `agentic-services/docker-compose.yml` defines `fhir-server`, `keycloak`, `postgres`, `redis` and optional `ollama` on `fhir-network`. The running Compose project uses the Docker network `agentic-services_fhir-network`. NGINX can join this network and reach `fhir-server:8080` and `keycloak:8080` by service name. The actual network name is project-dependent; verify it at deployment.
+
+At inspection time, FHIR, Keycloak, PostgreSQL and Redis had host ports published on all interfaces. Keycloak used `start-dev`, and Compose contained development credential defaults. The Keycloak health check reported unhealthy because `curl` was absent from its image, although its discovery endpoint returned HTTP 200 locally. The FHIR container was running, but its health endpoint timed out during a five-second check; readiness was not established. Recheck all of these conditions rather than assuming they remain unchanged.
+
+The backend's `docs/SMARTONFHIR-SETUP-AND-INTEGRATION-GUIDE.md` describes the existing OIDC, SMART and role provisioning model. Its examples are primarily for local development or Azure and must be adapted, not copied verbatim, to this deployment.
+
 ## 3. Architecture
 
 ```text
@@ -36,23 +44,22 @@ Browser
   | HTTPS :443, hostname yourapp.ddns.net
   v
 Public IP / router or cloud firewall
-  | TCP 80 and 443 forwarded to the NGINX host
+  | TCP 80 and 443 forwarded to Windows / Docker Desktop
   v
-NGINX
+NGINX container on agentic-services_fhir-network
   |-- /smartapp/              static Vite build + SPA fallback
-  |-- /fhir/...               selected FHIR backend, if proxied
-  |-- /api/...                selected API backend, if proxied
-  |-- /ws/...                 WebSocket backend, if enabled
+  |-- /fhir/..., /api/..., /ws/... --> fhir-server:8080
+  |-- /.well-known/smart-configuration --> fhir-server:8080, if SMART enabled
+  |-- /realms/default/..., /resources/... --> keycloak:8080
   `-- /.well-known/acme-challenge/  Certbot HTTP-01 validation on port 80
 
 No-IP updater --> No-IP DNS: updates hostname when public IP changes
-Certbot       --> Let's Encrypt: obtains and renews certificate
-Browser       --> OIDC provider: HTTPS authorization and token endpoints
+Certbot       --> Let's Encrypt: obtains and renews certificate in persistent storage
 ```
 
-Preferred integration is a **same-origin API proxy**: the browser connects to NGINX over HTTPS, and NGINX forwards approved paths to the backend. The example below assumes FHIR, API, SSE and WebSocket paths all reach one backend at `127.0.0.1:8080`; this is an illustrative topology, not a verified existing service. If services have different addresses, use separate upstreams and routing rules. A separately hosted HTTPS API is also possible, but requires appropriate CORS, authentication and URL configuration.
+The browser uses one HTTPS origin. NGINX forwards approved backend and identity paths over the Docker network. `localhost` inside NGINX means the NGINX container, **not** the FHIR or Keycloak container. Docker service names are internal addresses and must never appear in browser-facing discovery documents. If services are moved to another network or host, adapt the upstreams accordingly.
 
-Use loopback or a private network for backend listeners and avoid exposing their ports directly. Loopback HTTP is suitable only when NGINX and backend are on the same trusted host. Across hosts, use authenticated TLS with upstream certificate verification, including the correct server name; do not disable verification. Ensure the backend treats forwarded headers as trustworthy only from NGINX.
+The example uses HTTP on the local Docker bridge only for this single-host proof of concept; Docker network membership is not authentication or encryption. Across hosts or untrusted networks, use authenticated TLS with upstream certificate verification, including the correct server name; do not disable verification. Ensure backend and Keycloak trust forwarded headers only from the proxy, and restrict network membership.
 
 ## 4. Prerequisites and decisions
 
@@ -74,6 +81,74 @@ No-IP provides a hostname under a domain it controls, not ownership of a domain.
 5. Verify the A/AAAA answers from an external resolver and compare them with the actual public addresses. Test from a separate network, such as a mobile connection; local NAT loopback may not work.
 6. After an IP change, verify the updater publishes the new address, DNS answers converge, and external HTTPS works. A DNS change does not itself require a new certificate: the certificate is for the hostname.
 
+### 5.1 Hosting NGINX in WSL 2 on Windows
+
+NGINX, Certbot and the SPA can run inside a Linux distribution under WSL 2. This is suitable for a proof of concept; for a continuously available public or clinical service, prefer a dedicated Linux server or VM with an appropriate operational and security review.
+
+The WSL-specific traffic path is:
+
+```text
+Internet --> router :80/:443 --> Windows host :80/:443
+         --> WSL networking / firewall --> NGINX in WSL
+```
+
+1. **Network mode:** With the default WSL 2 NAT, configure Windows-to-WSL forwarding for TCP 80 and 443, for example using Windows `netsh interface portproxy`. Forward the router to the Windows host, then forward Windows to the current WSL IPv4 address. Configure NGINX to listen on the WSL interface reachable by the forwarder. The WSL address may change when WSL restarts: use a managed startup/update procedure to refresh the forwarding targets and verify them after restart. A `v4tov4` port proxy is IPv4-only; do not publish an AAAA record on the assumption that it covers IPv6.
+2. **Alternative networking:** On supported Windows 11 versions, WSL mirrored networking may permit direct LAN access without a NAT port proxy. Confirm version support and the actual interface, port and firewall behavior before selecting it. Follow [Microsoft's networking documentation](https://learn.microsoft.com/en-us/windows/wsl/networking); do not configure both approaches blindly.
+3. **Firewall and port ownership:** Check Windows and, where applicable, Hyper-V firewall rules, WSL/Linux firewall rules and router forwarding. Check for Windows or WSL services already using ports 80 or 443 before making changes; do not stop or replace unrelated listeners. Limit rule scope as far as practical. Windows administrative permissions may be required.
+4. **Lifecycle:** Enable systemd in the distribution if needed, following [Microsoft's systemd guide](https://learn.microsoft.com/en-us/windows/wsl/systemd), and enable NGINX and the Certbot renewal scheduler. Enabling a Linux service does **not** by itself guarantee that the WSL distribution starts at Windows boot or stays running. Arrange and test a Windows startup mechanism for the intended distribution and forwarding setup, including after an unattended reboot; consider its failure and recovery behavior. Do not shut down all WSL distributions on a shared machine without approval.
+5. **Availability:** Windows must remain powered on and reachable; sleep, hibernation, shutdown, Windows updates and WSL shutdown interrupt the site and scheduled renewals. Apply an appropriate power and maintenance policy, monitor external availability and certificate expiry, and assign an operator.
+6. **Dynamic DNS and upstreams:** No-IP must publish the router's public IP, never the WSL private IP. Prefer an updater on the router when available; if the updater runs in WSL, it shares the WSL lifecycle dependency. For NGINX installed directly in WSL, adapt the container-oriented upstream addresses and certificate/storage procedures in sections 6 and 7; verify how the chosen networking mode reaches the Docker-hosted services.
+7. **Client addresses:** A Windows TCP port proxy may cause NGINX to see the proxy address rather than the original internet client's address. Verify this before relying on IP-based rate limits, audit records or access controls; do not trust client-supplied forwarding headers as a workaround.
+
+From an external network, verify both HTTP-01 on port 80 and HTTPS on port 443, then repeat after Windows and WSL restarts. Confirm the WSL services, port forwarding, No-IP update and Certbot scheduler all recover without manual login.
+
+### 5.2 Preferred Docker Desktop deployment
+
+1. Run NGINX as a separate Compose project connected to the existing Docker network as an **external** network, or add it to the existing project by an agreed configuration change. For the separate-project option, declare `agentic-services_fhir-network` as external and start the backend project first; Compose must not create or own a replacement network. Coordinate backend `compose down`/network recreation with NGINX. Do not edit the other repository or restart its services without agreement.
+2. Publish TCP `80:80` and `443:443` from NGINX to Windows, with an explicit appropriate host binding. Check Docker Desktop, Windows firewall, any Hyper-V firewall and router forwarding; verify actual external reachability. Docker Desktop publishes container ports through its own networking, so the separate WSL NAT `portproxy` procedure is normally unnecessary for these container ports. Check existing listeners before binding.
+3. Inventory the current published backend ports. Remove their host mappings if not needed, or bind them to loopback where local administration requires access. Confirm the actual Docker Desktop version's loopback behavior and firewall rules, including IPv6, and test externally. Do not expose PostgreSQL, Redis, Keycloak admin, Ollama or direct backend ports to the internet. This change can affect existing local tools and must be coordinated with their owners.
+4. Persist the ACME challenge webroot and the **entire** `/etc/letsencrypt` directory in separate managed volumes; NGINX mounts both read-only, while Certbot can write to them. The full certificate directory is required because `live` files are symlinks to `archive`. Protect volumes, host access and backups; Docker administrators can access mounted secrets.
+5. Serve an immutable built SPA image or a read-only release mount and mount the NGINX configuration read-only. Use maintained, version-pinned NGINX and Certbot images and a documented update process. NGINX should have a restart policy such as `unless-stopped`; do not mount the Docker socket into an internet-facing container.
+6. Configure Docker Desktop to start in the intended environment, and verify whether its startup requires user sign-in. A container restart policy does not start Docker Desktop. Arrange and test startup after Windows reboot, including without an interactive login if required, and prevent sleep/hibernation where continuous availability is expected. Confirm what happens after a manual container stop.
+7. Check whether Docker Desktop's published-port proxy preserves the original client address before relying on IP-based controls or audit fields. Protect Docker Desktop/daemon administration and do not assume a bridge network prevents other local containers from connecting.
+
+The following is a **design fragment**, not a complete deployable Compose file. Pin reviewed image versions or digests and choose host paths and network names deliberately:
+
+```yaml
+services:
+  nginx:
+    image: nginx:<reviewed-version>
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/current:/srv/fhirweb/current:ro
+      - ./deploy/nginx:/etc/nginx/conf.d:ro
+      - acme-webroot:/var/lib/letsencrypt:ro
+      - letsencrypt:/etc/letsencrypt:ro
+    networks:
+      - backend
+
+  certbot:
+    image: certbot/certbot:<reviewed-version>
+    profiles: ["tools"]
+    volumes:
+      - acme-webroot:/var/lib/letsencrypt
+      - letsencrypt:/etc/letsencrypt
+
+networks:
+  backend:
+    external: true
+    name: agentic-services_fhir-network
+
+volumes:
+  acme-webroot:
+  letsencrypt:
+```
+
+Certbot is a one-shot tool in this design; a separately configured Windows scheduler runs it for renewal and reloads NGINX after a successful renewal. This fragment does not install a scheduler, populate the SPA or NGINX configuration, create the external network, or bootstrap a certificate.
+
 ## 6. Build configuration and deployment
 
 Create a deployment-specific, uncommitted production environment file in `fhirweb-spa` or provide equivalent environment values in the build pipeline. Example for the single-origin topology:
@@ -82,8 +157,8 @@ Create a deployment-specific, uncommitted production environment file in `fhirwe
 VITE_FHIR_BASE_URL=https://yourapp.ddns.net/fhir
 VITE_AGENT_API_BASE_URL=https://yourapp.ddns.net
 VITE_SSE_BASE_URL=https://yourapp.ddns.net
-VITE_OIDC_AUTHORITY=https://identity.example.org/realms/your-realm
-VITE_OIDC_CLIENT_ID=your-public-spa-client
+VITE_OIDC_AUTHORITY=https://yourapp.ddns.net/realms/default
+VITE_OIDC_CLIENT_ID=fhir4java-web
 VITE_OIDC_REDIRECT_URI=https://yourapp.ddns.net/smartapp/callback
 VITE_OIDC_SILENT_REDIRECT_URI=https://yourapp.ddns.net/smartapp/silent-renew
 VITE_OIDC_POST_LOGOUT_REDIRECT_URI=https://yourapp.ddns.net/smartapp/login
@@ -102,22 +177,23 @@ npm run build
 
 Use a Node.js version supported by the installed Vite version. Inspect the built configuration and network requests for unintended localhost URLs, private addresses and secrets. Build values are fixed into the bundle, so configuration changes require a rebuild and redeployment.
 
-Deploy the **contents** of `dist/` into a versioned, read-only release directory, for example `/srv/fhirweb/releases/<release-id>/smartapp/`, and point `/srv/fhirweb/current` to the chosen release. Thus `/srv/fhirweb/current/smartapp/index.html` exists, along with `assets/` and `.well-known/`. Do not deploy source maps. Build and stage the entire release before switching the `current` link; retain the previous release for rollback. Make the files readable by NGINX and writable only by the deployment administrator. Do not treat `vite preview` or `vite dev` as the internet-facing server.
+Deploy the **contents** of `dist/` as `smartapp/` in a versioned release. For the Compose mount above, `./deploy/current/smartapp/index.html` must exist on the host and appear at `/srv/fhirweb/current/smartapp/index.html` in NGINX, alongside `assets/` and `.well-known/`. Do not deploy source maps. Stage the complete release before switching versions, retain the previous release for rollback, and verify the chosen Docker Desktop bind-mount/symlink behavior; recreating NGINX after a release switch may be required. Make files readable by NGINX and writable only by the deployment administrator. Do not treat `vite preview` or `vite dev` as the internet-facing server.
 
 ## 7. NGINX and TLS design
 
 ### 7.1 Certificate bootstrap
 
-Use [Certbot](https://certbot.eff.org/instructions) with Let's Encrypt's HTTP-01 challenge. Follow Certbot's installation instructions for the chosen OS; do not install conflicting copies. HTTP-01 requires public port 80, including for renewals. DNS-01 is an alternative if HTTP-01 cannot be used, but unattended renewal requires a DNS API integration supported by the selected No-IP account and ACME client; verify that separately.
+Use [Certbot](https://certbot.eff.org/instructions) with Let's Encrypt's HTTP-01 challenge. The preferred design uses the one-shot Certbot container and shared persistent volumes in section 5.2. HTTP-01 requires public port 80, including for renewals. DNS-01 is an alternative if HTTP-01 cannot be used, but unattended renewal requires a DNS API integration supported by the selected No-IP account and ACME client; verify that separately.
 
 Before a certificate exists, configure an HTTP-only NGINX server for the hostname. It must serve `/.well-known/acme-challenge/` from a dedicated webroot and may redirect other paths to HTTPS only once HTTPS is ready. Test NGINX configuration and reload it. Confirm a test file under the challenge webroot is reachable from outside.
 
-Example challenge mapping; `/var/lib/letsencrypt` must exist and be readable by NGINX:
+Example challenge mapping; the shared volume at `/var/lib/letsencrypt` must be writable by Certbot and readable by NGINX:
 
 ```nginx
 server {
     listen 80;
     server_name yourapp.ddns.net;
+    access_log off;
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/lib/letsencrypt;
@@ -128,17 +204,17 @@ server {
 }
 ```
 
-Request the certificate after public DNS and HTTP reachability are verified:
+From the directory containing the proposed Compose file, request the certificate after public DNS and HTTP reachability are verified:
 
 ```bash
-sudo certbot certonly --webroot -w /var/lib/letsencrypt -d yourapp.ddns.net
+docker compose run --rm certbot certonly --webroot -w /var/lib/letsencrypt -d yourapp.ddns.net
 ```
 
-Follow the interactive registration and terms prompts. Certbot places the certificate and key in its managed `live/<hostname>/` directory. Protect the private key and Certbot account files; never commit or distribute them. Then configure HTTPS and the HTTP redirect, test with `nginx -t`, and reload NGINX.
+Follow the interactive registration and terms prompts. Certbot places the certificate and key in its managed `live/<hostname>/` directory inside the shared volume. Protect the private key and Certbot account files; never commit or distribute them. Then configure HTTPS and the HTTP redirect, test with `docker compose exec -T nginx nginx -t`, and reload NGINX. Do not start with the HTTPS configuration before the certificate exists.
 
 ### 7.2 HTTPS and application routing
 
-The following is a **reference configuration**, not a drop-in production security policy. Place the `map` in NGINX's `http` context and the server blocks in an included site file. Substitute the hostname and, only after backend review, the upstream. Remove or adapt proxy locations for features not deployed. Configure an IPv6 listener only when IPv6 is intentionally provisioned and tested.
+The following is a **reference configuration**, not a drop-in production security policy. Place the `map` in NGINX's `http` context and the server blocks in an included site file. Substitute the hostname and verify Docker service names and backend policy. Remove or adapt proxy locations for features not deployed. Configure an IPv6 listener only when IPv6 is intentionally provisioned and tested.
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -149,6 +225,7 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 80;
     server_name yourapp.ddns.net;
+    access_log off;
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/lib/letsencrypt;
@@ -170,7 +247,7 @@ server {
     root /srv/fhirweb/current;
     access_log off;
     add_header X-Content-Type-Options nosniff always;
-    add_header X-Frame-Options DENY always;
+    add_header X-Frame-Options SAMEORIGIN always;
 
     location = / { return 302 /smartapp/; }
     location = /smartapp { return 301 /smartapp/; }
@@ -188,7 +265,7 @@ server {
     location = /smartapp/index.html {
         add_header Cache-Control "no-cache, no-store, must-revalidate" always;
         add_header X-Content-Type-Options nosniff always;
-        add_header X-Frame-Options DENY always;
+        add_header X-Frame-Options SAMEORIGIN always;
         try_files $uri =404;
     }
 
@@ -198,7 +275,7 @@ server {
 
     # Illustrative only: review the API surface and backend authorization first.
     location /fhir/ {
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://fhir-server:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -206,7 +283,7 @@ server {
     }
 
     location /api/ {
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://fhir-server:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -214,7 +291,7 @@ server {
     }
 
     location = /api/events/stream {
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://fhir-server:8080;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -225,7 +302,7 @@ server {
     }
 
     location /ws/ {
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://fhir-server:8080;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -236,29 +313,61 @@ server {
         proxy_read_timeout 1h;
     }
 
+    # Enable only when SMART discovery is required.
+    location = /.well-known/smart-configuration {
+        proxy_pass http://fhir-server:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Public Keycloak realm endpoints and login-page assets; admin paths remain closed.
+    location ^~ /realms/default/ {
+        proxy_pass http://keycloak:8080;
+        proxy_set_header Host $host;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location ^~ /resources/ {
+        proxy_pass http://keycloak:8080;
+        proxy_set_header Host $host;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
     location / { return 404; }
 }
 ```
 
-The example preserves incoming paths because `proxy_pass` has no URI suffix. The `/api/` and `/fhir/` prefixes may expose more operations than the SPA needs; inventory them and narrow the routes or enforce backend policy before internet access. Set proxy timeouts and upload limits based on measured application needs. Validate that backend-generated redirects, FHIR pagination links, cookies and absolute URLs use the external HTTPS origin. Forwarded headers must not permit direct clients to spoof trusted identity or scheme.
+The example preserves incoming paths because `proxy_pass` has no URI suffix. It uses Keycloak at the origin root, so its public issuer is `https://yourapp.ddns.net/realms/default`, **not** the Azure guide's `/auth/realms/default` example. Verify the Keycloak version's reverse-proxy and hostname options, and which realm/resource routes are needed. Do not expose `/admin/` through this server. The `/api/` and `/fhir/` prefixes may expose more operations than the SPA needs; inventory them and narrow the routes or enforce backend policy before internet access. Set proxy timeouts and upload limits based on measured application needs. Validate that backend-generated redirects, FHIR pagination links, cookies and absolute URLs use the external HTTPS origin. Forwarded headers must not permit direct clients to spoof trusted identity or scheme.
 
-The example disables HTTPS access logging to avoid recording ticket query parameters and patient information. This does **not** guarantee that NGINX error logs, HTTP access logs, upstream logs, monitoring agents or other gateways never record request URLs. Review and test every logging layer, including error paths; restrict access and retention and ensure tickets, OAuth codes/tokens, patient data and query strings are not recorded. Do not enable realtime voice with sensitive data until this is verified. If access logs are later enabled, use a reviewed format that excludes query strings and sensitive paths.
+NGINX commonly resolves static upstream service names when its configuration loads. A recreated backend container can receive a new IP; verify reconnection after recreation and arrange an NGINX reload/restart or a tested dynamic DNS resolution strategy. The shared network must exist and the upstream names must resolve when NGINX starts.
 
-Use current supported NGINX and OS security updates, TLS 1.2/1.3 and restrictive firewall rules. Evaluate a Content Security Policy against the actual identity/API origins and voice features. Enable HSTS only after verifying stable HTTPS, renewal and recovery; it persists in browsers. Keep the SPA's index uncached, and add long-lived caching only for confirmed content-hashed assets. Missing assets and source maps must return 404, not SPA HTML.
+The example disables HTTP and HTTPS access logging to avoid recording ticket query parameters and patient information. This does **not** guarantee that NGINX error logs, upstream logs, monitoring agents or other gateways never record request URLs. Review and test every logging layer, including error paths; restrict access and retention and ensure tickets, OAuth codes/tokens, patient data and query strings are not recorded. Do not enable realtime voice with sensitive data until this is verified. If access logs are later enabled, use a reviewed format that excludes query strings and sensitive paths.
+
+Use current supported NGINX and OS security updates, TLS 1.2/1.3 and restrictive firewall rules. `SAMEORIGIN` permits a same-origin silent-renew iframe; test the actual renewal flow and review any Content Security Policy `frame-ancestors` rules. Do not permit cross-origin embedding unless explicitly required and assessed for SMART/EHR use. Evaluate the remaining Content Security Policy against the actual identity/API origins and voice features. Enable HSTS only after verifying stable HTTPS, renewal and recovery; it persists in browsers. Keep the SPA's index uncached, and add long-lived caching only for confirmed content-hashed assets. Missing assets and source maps must return 404, not SPA HTML.
 
 ### 7.3 Renewal
 
-Ensure the installed Certbot package's timer or scheduler is enabled. For `certonly --webroot`, install a root-owned Certbot deploy hook that runs `nginx -t` and reloads NGINX **after successful renewal**, so it serves the new certificate. Avoid reloads if the configuration test fails. Check the scheduler and hook with the installed Certbot version; use `certbot renew --dry-run` and, where supported, `--run-deploy-hooks` to exercise the hook without replacing the production certificate. Independently confirm the served certificate changes after an actual renewal.
+Configure a Windows scheduled task or another reliable host scheduler to run `docker compose run --rm certbot renew` against the same project and volumes. After a successful renewal, run `docker compose exec -T nginx nginx -t` and, only if it succeeds, `docker compose exec -T nginx nginx -s reload` so NGINX serves the new certificate. Reloading after every successful renewal check is acceptable if the scheduler cannot distinguish renewal from no-op. Give the scheduler only the required host permissions; do not mount the Docker socket into Certbot or NGINX. Ensure Docker Desktop and NGINX are running when it executes, and monitor failures. Test with `docker compose run --rm certbot renew --dry-run` followed by the same test-and-reload sequence. A dry run uses a staging certificate and does not replace the live certificate; independently confirm the served certificate changes after an actual renewal.
 
 Monitor certificate expiry and renewal failures; do not depend solely on the scheduler existing. Keep port 80 and the challenge mapping available. No-IP's 30-day confirmation and the Let's Encrypt certificate renewal are **separate** obligations.
 
 ## 8. Identity and backend integration
 
-1. Register the SPA as an appropriate public OIDC client, using authorization code flow with PKCE. Configure exact HTTPS redirect URIs for callback and silent renewal, the post-logout URI and allowed web origin. Verify the provider's actual client settings and allowed origins; never put a client secret in the SPA.
-2. Use an externally reachable HTTPS OIDC issuer. Its discovery metadata, issuer, authorization, token and user-info endpoints must be consistent and reachable from the browser. Enable required CORS at the identity provider if it is cross-origin. Do not blindly proxy an issuer without configuring its external URL and trusted proxy settings.
-3. Verify FHIR and agent requests carry the expected bearer token and tenant context; the backend must validate them. Same-origin proxying avoids browser CORS for these proxied calls, but it does not replace authentication or authorization.
-4. If SMART-on-FHIR is required, register the public `/smartapp/launch` URL and required redirects with the EHR/FHIR authorization server. Validate its discovery configuration, issuer and CORS separately; the bundled `public/.well-known/smart-configuration.json` contains example endpoints and is not automatically a valid production identity configuration.
-5. Verify SSE stays open without buffering and reconnects. For realtime STT, forward WebSocket upgrades, use `wss://`, preserve ticket authentication, and test microphone permissions in a trusted HTTPS browser context.
+1. **Keycloak public issuer:** Configure and verify the Keycloak 25 instance behind NGINX so browser-facing discovery and issued tokens consistently use `https://yourapp.ddns.net/realms/default`. The backend guide says its current `start-dev` setup can derive issuer URLs from each request and that `KC_HOSTNAME_URL` may be ignored; do not assume setting that variable fixes it. Select and test the version-appropriate hostname and trusted proxy-header settings, with NGINX overwriting forwarded headers. Review `start-dev`, demo clients, credentials and admin exposure before public access; the example is not a production Keycloak configuration.
+2. **SPA client:** Configure `fhir4java-web` as a public authorization-code client with PKCE S256 and no client secret. Register exact HTTPS callback `/smartapp/callback`, silent renewal `/smartapp/silent-renew`, post-logout `/smartapp/login` and the public web origin. The backend guide's `/smartapp/silent-callback` is an example for a different client implementation; use this SPA's actual routes. Verify the existing realm's configuration rather than assuming edits to `realm-export.json` are reapplied to an already imported realm.
+3. **Backend issuer and discovery:** Set `OAUTH2_PUBLIC_ISSUER_URI` to the same public issuer for browser token validation. The tenant-aware validator obtains discovery from the tenant's configured issuer and fetches the returned JWKS URI; ensure both are reachable from the backend container with normal certificate verification, including when a public hostname resolves back to the same desktop. Use an approved internal routing or DNS approach if the router lacks NAT loopback, while retaining the public `iss`. Verify tenant configuration, discovery metadata and JWKS connectivity end to end; a public-issuer override alone does not ensure key retrieval works.
+4. **SMART discovery:** If SMART is required, configure `KEYCLOAK_ISSUER_URI`, `KEYCLOAK_AUTH_ENDPOINT`, `KEYCLOAK_TOKEN_ENDPOINT` and `KEYCLOAK_JWK_SET_URI` so the backend's public `/.well-known/smart-configuration` advertises the intended HTTPS endpoints. These settings are also referenced by other backend OAuth configuration, so assess their effect on internal validation before changing them. Register `/smartapp/launch` and any required redirect URLs with the EHR/FHIR authorization server and test the complete launch. The bundled SPA `public/.well-known/smart-configuration.json` is a separate example and is not the backend's production discovery document.
+5. **Issuer migration and roles:** The backend guide states user identity is keyed by tenant, OAuth issuer and subject; changing the issuer can create a new user without the old RBAC grants. Before switching, inventory users, tenant issuer settings and grants, back up configuration/data and agree a rollback and migration procedure. Reconcile or provision users and grants through approved backend administration methods, preserving intended patient bindings; do not merge identities based on username alone. Backend database roles enforce access, while Keycloak realm roles are also used by this SPA's UI guards. Verify both sides and patient-specific scope enforcement with positive and negative tests.
+6. **Realm attributes and sessions:** Check that the existing Keycloak realm's user profile and protocol mappers preserve required `patient_id`, `fhir_scopes` and `fhir_user` attributes/claims as applicable. Review token/session lifetimes and confirm silent renewal and logout with the actual browser and Keycloak settings. Restrict the guide's administrative/provisioning clients and endpoints.
+7. Verify FHIR and agent requests carry the expected bearer token and tenant context; the backend must validate them. Same-origin proxying avoids browser CORS for these proxied calls, but it does not replace authentication or authorization. Verify SSE stays open without buffering and reconnects. For realtime STT, forward WebSocket upgrades, use `wss://`, preserve ticket authentication, and test microphone permissions in a trusted HTTPS browser context.
 
 ## 9. Verification and acceptance
 
@@ -271,8 +380,11 @@ Perform checks from an external network using non-sensitive test data:
 5. Login, callback, silent renewal where supported, logout and session expiry behave correctly. If in scope, complete SMART launch with the real EHR.
 6. With authorized test accounts, exercise FHIR reads/writes, agent API calls and tenant boundaries. Unauthenticated and unauthorized API calls must fail at the backend; direct backend access must be blocked.
 7. If enabled, verify SSE delivery and reconnect, and a complete WebSocket voice session. Inspect relevant logs, including failure paths, to ensure tickets and sensitive request data are absent.
-8. Run the Certbot renewal dry run and exercise the deploy hook. Verify No-IP updater startup and a simulated or actual address change. Confirm monitoring and hostname confirmation ownership.
+8. Run the containerized Certbot renewal dry run and the scheduler's NGINX test-and-reload sequence. Verify No-IP updater startup and a simulated or actual address change. Confirm monitoring and hostname confirmation ownership.
 9. Deploy a new release, verify it, and restore the previous release using the release switch procedure. Verify the rollback in a browser.
+10. If using WSL, repeat external HTTP, HTTPS and renewal-path checks after an unattended Windows reboot and WSL restart; verify services, any refreshed forwarding targets, firewall rules and No-IP updates. Check behavior after an address change and confirm the observed client address is suitable for the chosen security controls.
+11. For Docker Desktop, verify the external network and upstream resolution after backend container recreation; test Windows reboot, Docker Desktop startup, NGINX restart and scheduled renewal without relying on an interactive login if unattended operation is required. Confirm direct backend, database, Redis and Keycloak admin access is blocked externally, and verify any IP-based controls see the expected client address.
+12. Check public Keycloak discovery and token `iss`, tenant discovery and JWKS retrieval from the backend, SMART discovery if enabled, and user/role/patient bindings after issuer migration. Confirm an existing user retains intended access and cannot access another tenant or patient's data.
 
 Useful read-only checks, with the example hostname replaced:
 
@@ -281,8 +393,8 @@ dig +short A yourapp.ddns.net
 dig +short AAAA yourapp.ddns.net
 curl -I http://yourapp.ddns.net/smartapp/
 curl -I https://yourapp.ddns.net/smartapp/
-sudo nginx -t
-sudo certbot renew --dry-run
+docker compose exec -T nginx nginx -t
+docker compose run --rm certbot renew --dry-run
 ```
 
 ## 10. Operations and unresolved decisions
@@ -290,7 +402,7 @@ sudo certbot renew --dry-run
 - **Ownership:** assign named operators for No-IP confirmation, DNS updates, certificate monitoring, OS/NGINX patching and incident response.
 - **Recovery:** document recovery for a lapsed hostname, expired certificate, failed updater, changed public IP, upstream outage and rollback. Treat hostname loss as a possible security incident, not merely downtime.
 - **Backups:** protect and back up deployment configuration and certificate/account material according to the host's security policy; do not back up secrets into the repository.
-- **Before implementation:** confirm public hostname, deployment OS and location, NAT/firewall access, actual backend topology and FHIR base path, OIDC issuer/client, feature scope, data classification and whether a shared free hostname is acceptable.
+- **Before implementation:** confirm public hostname, Docker Desktop startup/network mode, Compose project/network ownership, NAT/firewall access, FHIR base path, Keycloak proxy and issuer settings, user/role migration, feature scope, data classification and whether a shared free hostname is acceptable. Resolve the observed Keycloak health-check defect and establish backend readiness.
 
 ## References
 
@@ -299,3 +411,9 @@ sudo certbot renew --dry-run
 - [Let's Encrypt challenge types](https://letsencrypt.org/docs/challenge-types/)
 - [Certbot instructions](https://certbot.eff.org/instructions)
 - [NGINX HTTPS configuration](https://docs.nginx.com/nginx/admin-guide/security-controls/terminating-ssl-http/)
+- [Microsoft: WSL networking](https://learn.microsoft.com/en-us/windows/wsl/networking)
+- [Microsoft: systemd in WSL](https://learn.microsoft.com/en-us/windows/wsl/systemd)
+- [Docker Desktop networking](https://docs.docker.com/desktop/features/networking/)
+- [Docker container restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/)
+- [Keycloak hostname configuration](https://www.keycloak.org/server/hostname)
+- Backend repository: `agentic-services/docker-compose.yml` and `agentic-services/docs/SMARTONFHIR-SETUP-AND-INTEGRATION-GUIDE.md`.
