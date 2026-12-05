@@ -12,24 +12,15 @@ import {
   DataAssetDetails,
   OperationDefinitionParameter,
   getDataAssetDetails,
+  getDataAssetDefinitionUrls,
   listDataAssets,
 } from '../services/fhir/dataAssetsService';
 
 const interactionLabel = (code: string) =>
   code.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
-const resourceProfile = (resource: CapabilityResource) =>
-  resource.supportedProfile?.find(Boolean) || resource.profile || '';
-
-const profileOrigin = (profile: string) => {
-  if (
-    profile.startsWith('http://hl7.org/fhir/') ||
-    profile.startsWith('https://hl7.org/fhir/')
-  )
-    return 'fhir';
-  if (profile.startsWith('http://fhir4java.org/')) return 'custom';
-  return 'other';
-};
+const profileOrigin = (url: string) =>
+  url.startsWith('http://fhir4java.org') ? 'custom' : 'fhir';
 
 const parameterRows = (
   parameters: OperationDefinitionParameter[] | undefined,
@@ -77,6 +68,10 @@ const DataAssetsPage: React.FC = () => {
   const [selected, setSelected] = useState<CapabilityResource | null>(null);
   const [details, setDetails] = useState<DataAssetDetails | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
+  const [definitionUrls, setDefinitionUrls] = useState<Record<
+    string,
+    string | undefined
+  > | null>(null);
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -101,7 +96,7 @@ const DataAssetsPage: React.FC = () => {
         setLoadError(
           error instanceof Error
             ? error.message
-            : 'Unable to load FHIR data assets.',
+            : 'Unable to load FHIR service assets.',
         );
         setLoading(false);
       },
@@ -147,6 +142,23 @@ const DataAssetsPage: React.FC = () => {
       ),
     [resources],
   );
+  useEffect(() => {
+    let active = true;
+    if (!catalogResources.length) return;
+    setDefinitionUrls(null);
+    void getDataAssetDefinitionUrls(
+      catalogResources.map((resource) => resource.type),
+    )
+      .then((urls) => {
+        if (active) setDefinitionUrls(urls);
+      })
+      .catch(() => {
+        if (active) setDefinitionUrls({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [catalogResources]);
   const visibleResources = useMemo(() => {
     const value = filter.trim().toLowerCase();
     if (!value) return catalogResources;
@@ -164,7 +176,9 @@ const DataAssetsPage: React.FC = () => {
         : null,
     [details?.structureDefinition, selected],
   );
-  const selectedProfile = selected ? resourceProfile(selected) : '';
+  const selectedProfile = selected
+    ? details?.structureDefinition?.url || definitionUrls?.[selected.type] || ''
+    : '';
   const selectedProfileOrigin = profileOrigin(selectedProfile);
 
   return (
@@ -185,19 +199,19 @@ const DataAssetsPage: React.FC = () => {
             className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             <span aria-hidden="true">←</span>
-            Back to Data Assets
+            Back to Service Assets
           </button>
         )}
       </div>
 
       <div
         role="tablist"
-        aria-label="Data asset views"
+        aria-label="Service asset views"
         className="mb-3 flex gap-5 border-b border-slate-200"
       >
         {[
           ['resources', 'Resource Catalog'],
-          ['configured', 'Service Builder'],
+          ['configured', 'Service Assets'],
         ].map(([key, label]) => (
           <button
             key={key}
@@ -263,7 +277,7 @@ const DataAssetsPage: React.FC = () => {
             onClick={() => setTab('configured')}
             className="mb-4 rounded-md border border-cyan-300 bg-cyan-50 px-3 py-2 text-sm font-semibold text-cyan-800 hover:bg-cyan-100 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2"
           >
-            Back to {returnToAsset} Data Assets
+            Back to {returnToAsset} Service Assets
           </button>
         )}
         {!selected && (
@@ -273,14 +287,14 @@ const DataAssetsPage: React.FC = () => {
               view of its data capabilities. Explore each resource’s data model,
               search parameters, and operation definitions in one place—ready to
               use without relying on separate, manually maintained
-              documentation. As your Data Assets are defined, their
+              documentation. As your Service Assets are defined, their
               specifications become a shared enterprise knowledge base that
               helps teams and AI agents understand, discover, and confidently
               build on the data your organization depends on.
             </ExpandableIntro>
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
               <label className="min-w-0 flex-1">
-                <span className="sr-only">Filter data assets</span>
+                <span className="sr-only">Filter service assets</span>
                 <input
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
@@ -306,7 +320,7 @@ const DataAssetsPage: React.FC = () => {
                 role="alert"
                 className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
               >
-                Unable to load data assets: {loadError}
+                Unable to load service assets: {loadError}
               </div>
             )}
             {!loading && !loadError && (
@@ -325,8 +339,15 @@ const DataAssetsPage: React.FC = () => {
                           {resource.type}
                         </h2>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
-                          {!resourceProfile(resource) ||
-                          profileOrigin(resourceProfile(resource)) ===
+                          {!definitionUrls ? (
+                            <span className="text-xs text-slate-500">
+                              Checking definition...
+                            </span>
+                          ) : !definitionUrls[resource.type] ? (
+                            <span className="text-xs text-slate-500">
+                              Definition unavailable
+                            </span>
+                          ) : profileOrigin(definitionUrls[resource.type]!) ===
                             'fhir' ? (
                             <img
                               src="https://hl7.org/fhir/assets/images/fhir-logo.png"
@@ -334,15 +355,14 @@ const DataAssetsPage: React.FC = () => {
                               title="HL7 FHIR"
                               className="h-6 w-auto max-w-24 object-contain object-left"
                             />
-                          ) : profileOrigin(resourceProfile(resource)) ===
-                            'custom' ? (
+                          ) : (
                             <span className="rounded bg-violet-50 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-violet-700">
                               Custom
                             </span>
-                          ) : null}
-                          {resourceProfile(resource) && (
+                          )}
+                          {definitionUrls?.[resource.type] && (
                             <span className="break-all font-mono text-[10px] text-slate-400">
-                              {resourceProfile(resource)}
+                              {definitionUrls[resource.type]}
                             </span>
                           )}
                         </div>
@@ -413,11 +433,11 @@ const DataAssetsPage: React.FC = () => {
                               className="h-6 w-auto max-w-24 object-contain object-left"
                             />
                           </a>
-                        ) : selectedProfileOrigin === 'custom' ? (
+                        ) : (
                           <span className="rounded bg-violet-50 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-violet-700">
                             Custom
                           </span>
-                        ) : null}
+                        )}
                         <p className="break-all font-mono text-xs text-slate-500">
                           {details?.structureDefinition?.url || selectedProfile}
                         </p>

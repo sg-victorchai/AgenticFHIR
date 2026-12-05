@@ -44,7 +44,7 @@ vi.mock('./ServiceChangeSetWorkspace', () => ({
         Select onboarding set
       </button>
       <button type="button" onClick={onBack}>
-        Back to Data Assets
+        Back to Service Assets
       </button>
     </>
   ),
@@ -451,6 +451,22 @@ afterEach(() => {
 });
 
 describe('configured assets catalog', () => {
+  it('explains service configuration concepts without showing the Interactions profile URL', async () => {
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(await screen.findByText('Encounter'));
+    expect(
+      await screen.findByText(/Workflows define a resource's lifecycle/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Business rules validate data/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Event triggers respond to resource events/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('http://hl7.org/fhir/StructureDefinition/Encounter'),
+    ).toBeNull();
+  });
   it('does not offer New draft asset when returning with an active onboarding set', async () => {
     vi.mocked(createOnboardingSession).mockResolvedValueOnce({
       sessionId: 'new-onboarding-session',
@@ -465,7 +481,7 @@ describe('configured assets catalog', () => {
       await screen.findByRole('button', { name: 'Open change set' }),
     );
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Back to Data Assets' }),
+      await screen.findByRole('button', { name: 'Back to Service Assets' }),
     );
     expect(
       await screen.findByText(/Editing in an onboarding set/),
@@ -589,7 +605,7 @@ describe('configured assets catalog', () => {
       screen.getByRole('button', { name: 'View Existing Setups' }),
     );
     const backButton = await screen.findByRole('button', {
-      name: 'Back to Asset List',
+      name: 'Back to Service Assets',
     });
     expect(backButton.className).toContain('bg-cyan-50');
     fireEvent.click(backButton);
@@ -1370,7 +1386,7 @@ describe('configured assets catalog', () => {
       }),
     ).toBeTruthy();
     const dataAssetsIntro = screen.getByText(
-      /Service Builder helps you organize and manage trusted business data/,
+      /Service assets help you organize and manage trusted application services/,
     );
     expect(dataAssetsIntro).toBeTruthy();
     expect(dataAssetsIntro.textContent).toContain(
@@ -1387,7 +1403,9 @@ describe('configured assets catalog', () => {
       screen.getByRole('button', { name: 'View Encounter configuration' }),
     );
     expect(
-      screen.queryByText(/Service Builder helps you organize and manage trusted business data/),
+      screen.queryByText(
+        /Service assets help you organize and manage trusted application services/,
+      ),
     ).toBeNull();
     expect(await screen.findByText('Embedding model: bge-m3')).toBeTruthy();
     expect(screen.queryByText('incorrect-stage')).toBeNull();
@@ -1515,7 +1533,7 @@ describe('configured assets catalog', () => {
     expect(screen.queryByRole('button', { name: /Add Rule/ })).toBeNull();
     expect(screen.getByText(/Choose an editable onboarding set/)).toBeTruthy();
     fireEvent.click(
-      screen.getByRole('button', { name: 'Back to Asset Detail' }),
+      screen.getByRole('button', { name: 'Back to Service Detail' }),
     );
     expect(screen.getByText('Embedding model: bge-m3')).toBeTruthy();
   });
@@ -1539,7 +1557,7 @@ describe('configured assets catalog', () => {
     vi.mocked(listConfiguredAssets).mockResolvedValue([]);
     render(<ConfiguredAssetsCatalog />);
     expect(
-      await screen.findByText('No data assets are configured.'),
+      await screen.findByText('No service assets are configured.'),
     ).toBeTruthy();
   });
 

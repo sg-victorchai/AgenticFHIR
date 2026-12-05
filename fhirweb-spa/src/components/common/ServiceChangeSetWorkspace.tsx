@@ -18,9 +18,9 @@ import {
   listOnboardingSessions,
 } from '../../services/configuredAssetsService';
 import DraftAssetDetail from './DraftAssetDetail';
+import DataSourcePanel from './DataSourcePanel';
 import {
   changeSetAction,
-  createServiceChangeSet,
   ChangeSetError,
   getServiceChangeSet,
   listServiceChangeSets,
@@ -36,6 +36,13 @@ const onboardingSessionId = (title: string) =>
 
 const humanizeResourceName = (name: string) =>
   name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+
+const storageBindingResource = (
+  item: NonNullable<ServiceChangeSet['items']>[number],
+) =>
+  item.type === 'STORAGE_BINDING' && item.action !== 'DELETE'
+    ? item.key.match(/^(?:tenant:[^:]+|platform):([A-Za-z][A-Za-z0-9]*)$/)?.[1]
+    : undefined;
 
 const stageDefinitions = [
   { stage: 1, name: 'Model' },
@@ -117,6 +124,13 @@ const formatTimestamp = (value?: string | null) => {
     ? 'Not available'
     : timestamp.toLocaleString();
 };
+
+const changeTimestamp = (
+  item: NonNullable<ServiceChangeSet['items']>[number],
+) =>
+  item.changedAt && !Number.isNaN(Date.parse(item.changedAt))
+    ? item.changedAt
+    : undefined;
 
 const changeTypeLabel = (
   item: NonNullable<ServiceChangeSet['items']>[number],
@@ -204,15 +218,20 @@ export default function ServiceChangeSetWorkspace({
   initialId,
   initialSection = 'overview',
   onBack,
+  backLabel = 'Back to Service Assets',
   onOpenSession,
 }: {
   initialId?: string;
   initialSection?: 'overview' | 'test-data' | 'tests' | 'review';
   onBack: () => void;
+  backLabel?: string;
   onOpenSession?: (id: string) => void;
 }) {
   const [selectedId, setSelectedId] = useState(initialId || '');
   const [sets, setSets] = useState<ServiceChangeSet[]>([]);
+  const [listItems, setListItems] = useState<
+    Record<string, ServiceChangeSet['items'] | null>
+  >({});
   const [current, setCurrent] = useState<ServiceChangeSet | null>(null);
   const [linkedSession, setLinkedSession] = useState<Awaited<
     ReturnType<typeof getOnboardingSession>
@@ -233,7 +252,6 @@ export default function ServiceChangeSetWorkspace({
   const [showOperationGroups, setShowOperationGroups] = useState(false);
   const [showSandboxData, setShowSandboxData] = useState(false);
   const [showConsole, setShowConsole] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
   const [showSeeds, setShowSeeds] = useState(false);
   const [showTestManager, setShowTestManager] = useState(false);
   const [sandboxRevision, setSandboxRevision] = useState(0);
@@ -257,14 +275,18 @@ export default function ServiceChangeSetWorkspace({
     else action();
   };
   const [sessionNames, setSessionNames] = useState<Record<string, string>>({});
-  const [showCreateForm, setShowCreateForm] = useState(false);
   const [detailSection, setDetailSection] = useState<string>(initialSection);
   const [draftResourceType, setDraftResourceType] = useState<string | null>(
+    null,
+  );
+  const [storageResourceType, setStorageResourceType] = useState<string | null>(
     null,
   );
 
   useEffect(() => {
     setConfirmRetract(false);
+    setStorageResourceType(null);
+    setDraftResourceType(null);
     setShowChangeRequest(false);
     setReviewNote('');
     setReviewItems([]);
@@ -298,19 +320,18 @@ export default function ServiceChangeSetWorkspace({
     void listOnboardingSessions()
       .then((sessions) => {
         if (!active) return;
-        setSessionNames(
-          Object.fromEntries(
+        setSessionNames((currentNames) => ({
+          ...currentNames,
+          ...Object.fromEntries(
             sessions.flatMap((session) =>
               session.entityName
                 ? [[session.sessionId, session.entityName]]
                 : [],
             ),
           ),
-        );
+        }));
       })
-      .catch(() => {
-        if (active) setSessionNames({});
-      });
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -318,18 +339,75 @@ export default function ServiceChangeSetWorkspace({
 
   useEffect(() => {
     let active = true;
+    setListItems({});
+    const missing = sets.filter(
+      (item) => item.items === undefined && (item.itemCount ?? 0) > 0,
+    );
+    const loadSummaries = async () => {
+      for (let index = 0; index < missing.length; index += 5) {
+        const batch = await Promise.all(
+          missing.slice(index, index + 5).map(async (item) => {
+            try {
+              const { data } = await getServiceChangeSet(
+                item.serviceChangeSetId,
+              );
+              return [
+                item.serviceChangeSetId,
+                data.serviceChangeSetId === item.serviceChangeSetId &&
+                Array.isArray(data.items)
+                  ? data.items
+                  : null,
+              ] as const;
+            } catch {
+              return [item.serviceChangeSetId, null] as const;
+            }
+          }),
+        );
+        if (!active) return;
+        setListItems((current) => ({
+          ...current,
+          ...Object.fromEntries(batch),
+        }));
+      }
+    };
+    void loadSummaries();
+    return () => {
+      active = false;
+    };
+  }, [sets]);
+
+  useEffect(() => {
+    let active = true;
     const unresolved = sets.flatMap((item) => {
       const sessionId = onboardingSessionId(item.title);
-      return sessionId && !sessionNames[sessionId] ? [sessionId] : [];
+      return sessionId && !sessionNames[sessionId]
+        ? [{ sessionId, changeSetId: item.serviceChangeSetId }]
+        : [];
     });
     if (!unresolved.length) return;
     void Promise.all(
-      [...new Set(unresolved)].map(async (sessionId) => {
+      unresolved.map(async ({ sessionId, changeSetId }) => {
         try {
           const session = await getOnboardingSession(sessionId);
-          return session.entityName
-            ? ([sessionId, session.entityName] as const)
-            : null;
+          if (session.entityName)
+            return [sessionId, session.entityName] as const;
+        } catch {}
+        try {
+          const listed = sets.find(
+            (item) => item.serviceChangeSetId === changeSetId,
+          );
+          let items = listed?.items ?? listItems[changeSetId];
+          if (items === undefined && (listed?.itemCount ?? 0) > 0) return null;
+          if (items === undefined) {
+            const { data } = await getServiceChangeSet(changeSetId);
+            items =
+              data.serviceChangeSetId === changeSetId ? data.items : undefined;
+          }
+          const resource = items?.find(
+            (item) =>
+              item.type === 'RESOURCE_CONFIG' && item.action !== 'DELETE',
+          )?.key;
+          return resource ? ([sessionId, resource] as const) : null;
         } catch {
           return null;
         }
@@ -347,7 +425,7 @@ export default function ServiceChangeSetWorkspace({
     return () => {
       active = false;
     };
-  }, [sets, sessionNames]);
+  }, [sets, sessionNames, listItems]);
 
   useEffect(() => {
     let active = true;
@@ -461,7 +539,12 @@ export default function ServiceChangeSetWorkspace({
           )
           .map((blocker) => (
             <p key={blocker} className="mt-1 break-words text-amber-800">
-              {blocker}
+              {stageNumber === 6 &&
+              /^load test data \(seed_sandbox or \$seed\), or skip the stage$/i.test(
+                blocker.trim(),
+              )
+                ? 'Load test data for this onboarding set, or skip this stage.'
+                : blocker}
             </p>
           ))}
         {stage && editable && stageNumber >= 4 && stageNumber <= 7 && (
@@ -728,7 +811,7 @@ export default function ServiceChangeSetWorkspace({
             leaveWorkflow(() => (selectedId ? setSelectedId('') : onBack()));
           }}
         >
-          {selectedId ? 'Back to onboarding sets' : 'Back to Data Assets'}
+          {selectedId ? 'Back to onboarding sets' : backLabel}
         </button>
       </header>
       {error && (
@@ -755,103 +838,75 @@ export default function ServiceChangeSetWorkspace({
       {!selectedId && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
-            role="group"
+            role="tablist"
             aria-label="Onboarding set lists"
-            className="flex shrink-0 gap-2"
+            className="flex max-w-full gap-4 border-b border-slate-200"
+            onKeyDown={(event) => {
+              if (
+                !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+              )
+                return;
+              event.preventDefault();
+              const tabs =
+                event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                  '[role="tab"]',
+                );
+              const nextTab =
+                tabs[
+                  event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? 1
+                      : reviewQueue
+                        ? 0
+                        : 1
+                ];
+              nextTab?.focus();
+              nextTab?.click();
+            }}
           >
             <button
               type="button"
-              aria-pressed={!reviewQueue}
+              role="tab"
+              id="onboarding-sets-tab"
+              aria-controls="onboarding-sets-panel"
+              aria-selected={!reviewQueue}
+              tabIndex={!reviewQueue ? 0 : -1}
               onClick={() => {
                 setError('');
                 setReviewQueue(false);
               }}
-              className="rounded border border-slate-300 px-3 py-2 text-sm"
+              className={`border-b-2 px-1 py-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-700 ${!reviewQueue ? 'border-cyan-600 text-cyan-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
             >
               Onboarding Sets
             </button>
             <button
               type="button"
-              aria-pressed={reviewQueue}
+              role="tab"
+              id="pending-review-tab"
+              aria-controls="onboarding-sets-panel"
+              aria-selected={reviewQueue}
+              tabIndex={reviewQueue ? 0 : -1}
               onClick={() => {
                 setError('');
                 setReviewQueue(true);
               }}
-              className="rounded border border-slate-300 px-3 py-2 text-sm"
+              className={`border-b-2 px-1 py-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-700 ${reviewQueue ? 'border-cyan-600 text-cyan-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
             >
               Pending review
             </button>
           </div>
-          {!reviewQueue && !showCreateForm && (
-            <button
-              type="button"
-              onClick={() => setShowCreateForm(true)}
-              className="rounded bg-cyan-800 px-3 py-2 text-sm font-medium text-white"
-            >
-              New Onboarding Set
-            </button>
-          )}
         </div>
       )}
-      {!selectedId && !reviewQueue && showCreateForm && (
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!newTitle.trim() || busy) return;
-            setBusy(true);
-            setError('');
-            void createServiceChangeSet(newTitle.trim())
-              .then(({ data }) => {
-                if (!data.serviceChangeSetId)
-                  throw new Error(
-                    'The server did not return an onboarding set ID.',
-                  );
-                setNewTitle('');
-                setShowCreateForm(false);
-                setSelectedId(data.serviceChangeSetId);
-              })
-              .catch((failure: unknown) =>
-                setError(
-                  failure instanceof Error
-                    ? failure.message
-                    : 'Unable to create onboarding set.',
-                ),
-              )
-              .finally(() => setBusy(false));
-          }}
-        >
-          <label className="text-sm">
-            Onboarding Set title
-            <input
-              required
-              value={newTitle}
-              onChange={(event) => setNewTitle(event.target.value)}
-              className="mt-1 block rounded border border-slate-300 p-2"
-            />
-          </label>
-          <button
-            type="submit"
-            disabled={busy || !newTitle.trim()}
-            className="rounded bg-cyan-800 px-3 py-2 text-sm text-white disabled:opacity-50"
-          >
-            Create Onboarding Set
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setShowCreateForm(false);
-              setNewTitle('');
-            }}
-            className="rounded border border-slate-300 px-3 py-2 text-sm"
-          >
-            Cancel
-          </button>
-        </form>
-      )}
       {!selectedId && !busy && (
-        <div className="divide-y divide-slate-200 border-y border-slate-200">
+        <div
+          role="tabpanel"
+          id="onboarding-sets-panel"
+          aria-labelledby={
+            reviewQueue ? 'pending-review-tab' : 'onboarding-sets-tab'
+          }
+          className="divide-y divide-slate-200 border-y border-slate-200"
+        >
           {sets.length ? (
             sets.map((item) => (
               <div
@@ -868,7 +923,32 @@ export default function ServiceChangeSetWorkspace({
                     Updated {formatTimestamp(item.updatedAt || item.createdAt)}
                     {' · '}Updated by{' '}
                     {item.updatedBy || item.lastUpdatedBy || 'Not recorded'}
+                    {' · '}Created by {item.createdBy || 'Not recorded'}
                   </span>
+                  {(item.itemCount ?? item.items?.length ?? 0) > 0 && (
+                    <span className="mt-1 block text-xs font-normal text-slate-700">
+                      {(() => {
+                        const entries =
+                          item.items ?? listItems[item.serviceChangeSetId];
+                        if (entries === null) return 'Changes unavailable';
+                        if (!entries) return 'Loading changes...';
+                        if (!entries.length)
+                          return 'Change details unavailable';
+                        return (
+                          entries
+                            .slice(0, 3)
+                            .map(
+                              (entry) =>
+                                `${changeActionLabel(entry)}: ${storageBindingResource(entry) ? humanizeResourceName(storageBindingResource(entry)!) : changeItemName(entry)}`,
+                            )
+                            .join(' · ') +
+                          (entries.length > 3
+                            ? ` · +${entries.length - 3} more`
+                            : '')
+                        );
+                      })()}
+                    </span>
+                  )}
                 </button>
                 <span className="shrink-0 text-sm text-slate-600">
                   {changeSetStatusLabel(item.status)} · {item.itemCount ?? 0}{' '}
@@ -1075,8 +1155,38 @@ export default function ServiceChangeSetWorkspace({
                         </span>
                       </li>
                     ))}
+                  {current.items
+                    ?.map(storageBindingResource)
+                    .filter(
+                      (resource): resource is string =>
+                        !!resource &&
+                        !current.items?.some(
+                          (item) =>
+                            item.type === 'RESOURCE_CONFIG' &&
+                            item.key === resource,
+                        ),
+                    )
+                    .filter(
+                      (resource, index, resources) =>
+                        resources.indexOf(resource) === index,
+                    )
+                    .map((resource) => (
+                      <li
+                        key={resource}
+                        className="flex flex-wrap justify-between gap-2 py-2 text-sm"
+                      >
+                        <span className="font-medium">
+                          {humanizeResourceName(resource)}
+                        </span>
+                        <span className="text-slate-600">
+                          Existing resource · Data source change
+                        </span>
+                      </li>
+                    ))}
                   {!current.items?.some(
-                    (item) => item.type === 'RESOURCE_CONFIG',
+                    (item) =>
+                      item.type === 'RESOURCE_CONFIG' ||
+                      !!storageBindingResource(item),
                   ) && (
                     <li className="py-2 text-sm text-slate-600">
                       No custom resources in this onboarding set.
@@ -1122,6 +1232,25 @@ export default function ServiceChangeSetWorkspace({
               className="space-y-5"
             >
               {stageProgress(8)}
+              {current.status === 'PENDING_REVIEW' && (
+                <section
+                  aria-label="Review eligibility"
+                  className="border-l-4 border-cyan-600 bg-cyan-50 p-3 text-sm text-slate-800"
+                >
+                  <p className="font-medium">
+                    {current.permissions?.canApprove === true
+                      ? 'Your account can approve this onboarding set.'
+                      : current.permissions?.canApprove === false
+                        ? 'Your account cannot approve this onboarding set.'
+                        : 'Approval permission for your account is unavailable.'}
+                  </p>
+                  {current.permissions?.canApprove !== true && (
+                    <p className="mt-1">
+                      Contact your administrator to find an authorized reviewer.
+                    </p>
+                  )}
+                </section>
+              )}
               <div className="flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200 pb-3 text-sm text-slate-600">
                 <p>
                   Last updated:{' '}
@@ -1284,10 +1413,29 @@ export default function ServiceChangeSetWorkspace({
               )}
               {current.stages?.find((stage) => stage.stage === 8)?.blockers
                 ?.length ? (
-                <p className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm text-amber-950">
-                  Submit for review becomes available after the Review stage
-                  blockers are resolved.
-                </p>
+                <div className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm text-amber-950">
+                  <p>
+                    Submit for review becomes available after the Review stage
+                    blockers are resolved.
+                  </p>
+                  {current.stages
+                    ?.find((stage) => stage.stage === 8)
+                    ?.blockers?.some((blocker) =>
+                      /^failing tests:/i.test(blocker),
+                    ) && (
+                    <p className="mt-2">
+                      Review readiness uses recorded automated test results.
+                      Manual approval decisions do not change them.{' '}
+                      <button
+                        type="button"
+                        className="font-medium text-cyan-800 underline"
+                        onClick={() => setDetailSection('tests')}
+                      >
+                        View tests
+                      </button>
+                    </p>
+                  )}
+                </div>
               ) : (
                 <p className="text-sm text-slate-600">
                   Submit for review is available when you have edit/review
@@ -1303,120 +1451,140 @@ export default function ServiceChangeSetWorkspace({
                 </p>
                 <div className="divide-y divide-slate-200 border-y border-slate-200">
                   {current.items?.length ? (
-                    current.items.map((item) => (
-                      <details
-                        key={`${item.type}:${item.key}`}
-                        className="py-3"
-                      >
-                        <summary className="cursor-pointer text-sm">
-                          <strong>{changeActionLabel(item)}</strong>
-                          {' · '}
-                          <span className="text-slate-600">
-                            {changeItemName(item)}
-                          </span>
-                          {' · '}
-                          {item.appliesToWhenLive === 'ALL_TENANTS'
-                            ? 'All tenants'
-                            : 'This tenant'}
-                        </summary>
-                        <p className="mt-2 break-all text-xs text-slate-600">
-                          Identifier:{' '}
-                          {safeHttpUrl(item.key) ? (
-                            <a
-                              href={item.key}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-cyan-800 underline underline-offset-2"
-                            >
-                              {item.key}
-                            </a>
-                          ) : (
-                            item.key
-                          )}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setHistoryItem({ type: item.type, key: item.key })
-                          }
-                          className="mt-2 mr-3 text-sm text-cyan-800 underline"
+                    [...current.items]
+                      .sort((first, second) => {
+                        const firstTime = changeTimestamp(first);
+                        const secondTime = changeTimestamp(second);
+                        return (
+                          (secondTime ? Date.parse(secondTime) : -Infinity) -
+                            (firstTime ? Date.parse(firstTime) : -Infinity) || 0
+                        );
+                      })
+                      .map((item) => (
+                        <details
+                          key={`${item.type}:${item.key}`}
+                          className="py-3"
                         >
-                          History
-                        </button>
-                        {current.status === 'DRAFT' &&
-                          current.permissions?.canEdit &&
-                          ![
-                            'RESOURCE_CONFIG',
-                            'CONFORMANCE',
-                            'OPERATION',
-                            'SUBSCRIPTION_TOPIC',
-                            'TERMINOLOGY_CONCEPT',
-                            'STORAGE_DDL',
-                            'STORAGE_MAPPING',
-                          ].includes(item.type) && (
-                            <label className="mr-3 text-sm">
-                              Live scope{' '}
-                              <select
-                                value={item.appliesToWhenLive}
-                                disabled={busy || !etag}
-                                onChange={(event) =>
-                                  void setItemScope(
-                                    item.type,
-                                    item.key,
-                                    event.target.value as
-                                      | 'TENANT'
-                                      | 'ALL_TENANTS',
-                                  )
-                                }
-                                className="rounded border border-slate-300 p-1"
+                          <summary className="cursor-pointer text-sm">
+                            <strong>{changeActionLabel(item)}</strong>
+                            {' · '}
+                            <span className="text-slate-600">
+                              {changeItemName(item)}
+                            </span>
+                            {' · '}
+                            {item.appliesToWhenLive === 'ALL_TENANTS'
+                              ? 'All tenants'
+                              : 'This tenant'}
+                            {' · '}
+                            {changeTimestamp(item) ? (
+                              <>
+                                Drafted{' '}
+                                <time dateTime={changeTimestamp(item)}>
+                                  {formatTimestamp(changeTimestamp(item))}
+                                </time>
+                              </>
+                            ) : (
+                              'Change time unavailable'
+                            )}
+                          </summary>
+                          <p className="mt-2 break-all text-xs text-slate-600">
+                            Identifier:{' '}
+                            {safeHttpUrl(item.key) ? (
+                              <a
+                                href={item.key}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-cyan-800 underline underline-offset-2"
                               >
-                                <option value="TENANT">This tenant</option>
-                                <option value="ALL_TENANTS">
-                                  All tenants (review required)
-                                </option>
-                              </select>
-                            </label>
+                                {item.key}
+                              </a>
+                            ) : (
+                              item.key
+                            )}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHistoryItem({ type: item.type, key: item.key })
+                            }
+                            className="mt-2 mr-3 text-sm text-cyan-800 underline"
+                          >
+                            History
+                          </button>
+                          {current.status === 'DRAFT' &&
+                            current.permissions?.canEdit &&
+                            ![
+                              'RESOURCE_CONFIG',
+                              'CONFORMANCE',
+                              'OPERATION',
+                              'SUBSCRIPTION_TOPIC',
+                              'TERMINOLOGY_CONCEPT',
+                              'STORAGE_DDL',
+                              'STORAGE_MAPPING',
+                            ].includes(item.type) && (
+                              <label className="mr-3 text-sm">
+                                Live scope{' '}
+                                <select
+                                  value={item.appliesToWhenLive}
+                                  disabled={busy || !etag}
+                                  onChange={(event) =>
+                                    void setItemScope(
+                                      item.type,
+                                      item.key,
+                                      event.target.value as
+                                        | 'TENANT'
+                                        | 'ALL_TENANTS',
+                                    )
+                                  }
+                                  className="rounded border border-slate-300 p-1"
+                                >
+                                  <option value="TENANT">This tenant</option>
+                                  <option value="ALL_TENANTS">
+                                    All tenants (review required)
+                                  </option>
+                                </select>
+                              </label>
+                            )}
+                          {current.status === 'DRAFT' &&
+                            current.permissions?.canEdit && (
+                              <button
+                                type="button"
+                                disabled={busy || !etag}
+                                onClick={() =>
+                                  void removeItem(item.type, item.key)
+                                }
+                                className="mt-2 text-sm text-rose-700 underline disabled:opacity-50"
+                              >
+                                Remove item
+                              </button>
+                            )}
+                          {item.previousContent != null && (
+                            <>
+                              <p className="mt-2 text-xs font-semibold">
+                                Previous
+                              </p>
+                              <pre className="overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3 text-xs">
+                                {linkedJson(item.previousContent)}
+                              </pre>
+                            </>
                           )}
-                        {current.status === 'DRAFT' &&
-                          current.permissions?.canEdit && (
-                            <button
-                              type="button"
-                              disabled={busy || !etag}
-                              onClick={() =>
-                                void removeItem(item.type, item.key)
-                              }
-                              className="mt-2 text-sm text-rose-700 underline disabled:opacity-50"
-                            >
-                              Remove item
-                            </button>
+                          {(item.proposedContent ?? item.promotedContent) !=
+                            null && (
+                            <>
+                              <p className="mt-2 text-xs font-semibold">
+                                {item.promotedContent != null
+                                  ? 'Promoted'
+                                  : 'Proposed'}
+                              </p>
+                              <pre className="overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3 text-xs">
+                                {linkedJson(
+                                  item.promotedContent ?? item.proposedContent,
+                                )}
+                              </pre>
+                            </>
                           )}
-                        {item.previousContent != null && (
-                          <>
-                            <p className="mt-2 text-xs font-semibold">
-                              Previous
-                            </p>
-                            <pre className="overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3 text-xs">
-                              {linkedJson(item.previousContent)}
-                            </pre>
-                          </>
-                        )}
-                        {(item.proposedContent ?? item.promotedContent) !=
-                          null && (
-                          <>
-                            <p className="mt-2 text-xs font-semibold">
-                              {item.promotedContent != null
-                                ? 'Promoted'
-                                : 'Proposed'}
-                            </p>
-                            <pre className="overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3 text-xs">
-                              {linkedJson(
-                                item.promotedContent ?? item.proposedContent,
-                              )}
-                            </pre>
-                          </>
-                        )}
-                      </details>
-                    ))
+                        </details>
+                      ))
                   ) : (
                     <p className="py-4 text-sm text-slate-500">
                       No onboarding changes yet.
@@ -1431,7 +1599,33 @@ export default function ServiceChangeSetWorkspace({
               aria-label="Resources and configuration"
               className="space-y-3"
             >
-              {draftResourceType ? (
+              {storageResourceType ? (
+                <section
+                  aria-label={`${storageResourceType} data source`}
+                  className="space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold">
+                      {storageResourceType} · Data source change
+                    </h3>
+                    <button
+                      type="button"
+                      className="text-cyan-800 underline"
+                      onClick={() => setStorageResourceType(null)}
+                    >
+                      Back to affected resources
+                    </button>
+                  </div>
+                  <DataSourcePanel
+                    resourceType={storageResourceType}
+                    changeSetId={current.serviceChangeSetId}
+                    readOnly={
+                      current.status !== 'DRAFT' ||
+                      current.permissions?.canEdit !== true
+                    }
+                  />
+                </section>
+              ) : draftResourceType ? (
                 <DraftAssetDetail
                   asset={
                     {
@@ -1484,8 +1678,40 @@ export default function ServiceChangeSetWorkspace({
                           </span>
                         </button>
                       ))}
+                    {current.items
+                      ?.map(storageBindingResource)
+                      .filter(
+                        (resource): resource is string =>
+                          !!resource &&
+                          !current.items?.some(
+                            (item) =>
+                              item.type === 'RESOURCE_CONFIG' &&
+                              item.key === resource,
+                          ),
+                      )
+                      .filter(
+                        (resource, index, resources) =>
+                          resources.indexOf(resource) === index,
+                      )
+                      .map((resource) => (
+                        <button
+                          key={resource}
+                          type="button"
+                          onClick={() => setStorageResourceType(resource)}
+                          className="flex w-full flex-wrap items-center justify-between gap-2 py-3 text-left text-sm hover:bg-slate-50"
+                        >
+                          <span className="font-semibold text-cyan-900">
+                            {humanizeResourceName(resource)}
+                          </span>
+                          <span className="text-slate-600">
+                            Existing resource · Data source change
+                          </span>
+                        </button>
+                      ))}
                     {!current.items?.some(
-                      (item) => item.type === 'RESOURCE_CONFIG',
+                      (item) =>
+                        item.type === 'RESOURCE_CONFIG' ||
+                        !!storageBindingResource(item),
                     ) && (
                       <p className="py-4 text-sm text-slate-600">
                         No resource configurations in this onboarding set.

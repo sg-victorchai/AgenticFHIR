@@ -1,10 +1,11 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { getOidcUser, hasRealmRole } from '../../services/auth/oidc';
 import {
   addOperationGroupMember,
   createOperationGroup,
   deactivateOperationGroup,
   listOperationGroupMembers,
+  listOperationGroupUserNames,
   listOperationGroups,
   OperationGroupMember,
   OperationGroupSummary,
@@ -21,6 +22,9 @@ export default function OperationGroupsManager() {
     Record<string, OperationGroupMember[]>
   >({});
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [userNames, setUserNames] = useState<Record<string, string>>({});
+  const [namesUnavailable, setNamesUnavailable] = useState(false);
+  const memberRequest = useRef(0);
   const [groupCode, setGroupCode] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [description, setDescription] = useState('');
@@ -75,12 +79,24 @@ export default function OperationGroupsManager() {
   }, [revision]);
 
   const loadMembers = async (code: string) => {
+    const requestId = ++memberRequest.current;
     setExpanded(code);
     setError('');
+    setNamesUnavailable(false);
     try {
       const items = await listOperationGroupMembers(code);
+      if (requestId !== memberRequest.current) return;
       setMembers((current) => ({ ...current, [code]: items }));
+      try {
+        const names = await listOperationGroupUserNames();
+        if (requestId === memberRequest.current) setUserNames(names);
+      } catch {
+        if (requestId !== memberRequest.current) return;
+        setUserNames({});
+        setNamesUnavailable(true);
+      }
     } catch (failure) {
+      if (requestId !== memberRequest.current) return;
       setError(
         failure instanceof Error
           ? failure.message
@@ -370,7 +386,7 @@ export default function OperationGroupsManager() {
                   className="rounded border border-slate-300 px-3 py-1.5 text-sm"
                   onClick={() =>
                     expanded === group.groupCode
-                      ? setExpanded(null)
+                      ? (memberRequest.current++, setExpanded(null))
                       : void loadMembers(group.groupCode)
                   }
                 >
@@ -445,7 +461,12 @@ export default function OperationGroupsManager() {
                       className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
                     >
                       <span>
-                        {member.userId}{' '}
+                        {userNames[member.userId] || member.userId}{' '}
+                        {userNames[member.userId] && (
+                          <span className="text-xs text-slate-500">
+                            (ID: {member.userId}){' '}
+                          </span>
+                        )}
                         <span className="text-xs text-slate-500">
                           {member.revokedAt
                             ? 'Revoked'
@@ -478,6 +499,11 @@ export default function OperationGroupsManager() {
                     </li>
                   )}
                 </ul>
+                {namesUnavailable && (
+                  <p className="text-xs text-amber-900">
+                    Usernames are unavailable; user IDs are shown instead.
+                  </p>
+                )}
                 {canManage && (
                   <p className="text-xs text-amber-900">
                     The backend does not currently allow re-adding a previously

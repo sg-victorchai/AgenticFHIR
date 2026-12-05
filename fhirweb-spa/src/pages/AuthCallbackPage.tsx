@@ -8,6 +8,28 @@ let callbackExchangePromise: ReturnType<
   typeof oidcUserManager.signinCallback
 > | null = null;
 
+export const approvalReturnPath = (state: unknown): string => {
+  if (
+    !state ||
+    typeof state !== 'object' ||
+    !('approvalReturn' in state) ||
+    typeof state.approvalReturn !== 'string'
+  )
+    return '/';
+  try {
+    const url = new URL(state.approvalReturn, window.location.origin);
+    if (
+      url.origin !== window.location.origin ||
+      url.pathname !== '/smartapp/my-approvals' ||
+      !url.searchParams.get('sandbox')?.trim()
+    )
+      return '/';
+    return `/my-approvals${url.search}`;
+  } catch {
+    return '/';
+  }
+};
+
 const AuthCallbackPage: React.FC = () => {
   const navigate = useNavigate();
   const dispatch = useDispatch();
@@ -43,7 +65,7 @@ const AuthCallbackPage: React.FC = () => {
             },
           }),
         );
-        navigate('/', { replace: true });
+        navigate(approvalReturnPath(user.state), { replace: true });
       } catch (callbackError) {
         console.error('OIDC callback failed:', callbackError);
         dispatch(loginFailure('Sign-in failed. Please try again.'));

@@ -28,8 +28,10 @@ function valueText(value: unknown): string {
 
 export default function SandboxTestCaseDetails({
   test,
+  historical = false,
 }: {
   test: TestDetails;
+  historical?: boolean;
 }) {
   const description = descriptionParts(test.description);
   const actual =
@@ -44,7 +46,7 @@ export default function SandboxTestCaseDetails({
     expectedStatus !== actualStatus;
   return (
     <div className="mt-2 space-y-3">
-      {statusMismatch && (
+      {statusMismatch && !historical && (
         <p
           role="note"
           className="border-l-4 border-amber-500 bg-amber-50 p-2 text-sm text-amber-950"
@@ -71,7 +73,7 @@ export default function SandboxTestCaseDetails({
           ['Input', test.request],
           ['Expected output', test.expect],
           [
-            'Actual output',
+            historical ? 'Previous automated output' : 'Actual output',
             test.lastDetail != null
               ? {
                   ...(test.lastResult ? { result: test.lastResult } : {}),
@@ -88,9 +90,20 @@ export default function SandboxTestCaseDetails({
           <div key={String(label)} className="min-w-0">
             <dt className="font-medium text-slate-600">{String(label)}</dt>
             <dd>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">
-                {valueText(value)}
-              </pre>
+              {historical && label === 'Previous automated output' ? (
+                <details>
+                  <summary className="cursor-pointer text-cyan-800">
+                    View previous automated output
+                  </summary>
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">
+                    {valueText(value)}
+                  </pre>
+                </details>
+              ) : (
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">
+                  {valueText(value)}
+                </pre>
+              )}
             </dd>
           </div>
         ))}

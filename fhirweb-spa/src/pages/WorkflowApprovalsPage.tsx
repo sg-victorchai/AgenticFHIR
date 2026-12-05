@@ -168,6 +168,8 @@ function ApprovalInbox({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [nextApproval, setNextApproval] =
+    useState<WorkflowApprovalInstance | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [decision, setDecision] = useState<{
     instance: WorkflowApprovalInstance;
@@ -223,13 +225,18 @@ function ApprovalInbox({
 
   const submitDecision = async (event: FormEvent) => {
     event.preventDefault();
-    if (!decision || busy || (decision.action === 'reject' && !comment.trim()))
+    if (
+      !decision ||
+      busy ||
+      !canReassign(decision.instance) ||
+      (decision.action === 'reject' && !comment.trim())
+    )
       return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await decideWorkflowApproval(
+      const updated = await decideWorkflowApproval(
         decision.instance.id,
         decision.action,
         comment.trim() || undefined,
@@ -238,6 +245,7 @@ function ApprovalInbox({
       setNotice(
         `Approval ${decision.action === 'approve' ? 'approved' : 'rejected'}.`,
       );
+      setNextApproval(updated.pendingApproval ? updated : null);
       setInstances((current) =>
         current.filter((instance) => instance.id !== decision.instance.id),
       );
@@ -290,7 +298,9 @@ function ApprovalInbox({
       (pending && pending.assignedTo == null && pending.group == null) ||
       (myUserId && pending?.assignedTo === myUserId) ||
       (pending?.group &&
-        myGroups.some((group) => group.groupCode === pending.group)),
+        myGroups.some(
+          (group) => group.active && group.groupCode === pending.group,
+        )),
     );
   };
 
@@ -360,6 +370,21 @@ function ApprovalInbox({
           {notice}
         </p>
       )}
+      {nextApproval?.pendingApproval && (
+        <p
+          role="status"
+          className="border-l-4 border-cyan-600 bg-cyan-50 p-3 text-sm text-cyan-900"
+        >
+          Next approval:{' '}
+          {nextApproval.pendingApproval.stageId ||
+            nextApproval.currentStage ||
+            'Pending'}
+          {nextApproval.pendingApproval.assignedTo &&
+            ` · Assigned to ${nextApproval.pendingApproval.assignedTo}`}
+          {nextApproval.pendingApproval.group &&
+            ` · Operation group ${nextApproval.pendingApproval.group}`}
+        </p>
+      )}
       {loading ? (
         <p role="status">Loading pending approvals…</p>
       ) : !error && !instances.length ? (
@@ -395,6 +420,11 @@ function ApprovalInbox({
                     {dateTime(pending.requestedAt)} · Deadline{' '}
                     {dateTime(pending.deadline)}
                   </p>
+                  {pending.assignedTo && (
+                    <p className="text-xs text-slate-600">
+                      Assigned to: {pending.assignedTo}
+                    </p>
+                  )}
                   {pending.group && (
                     <p className="text-xs text-slate-600">
                       Operation group: {pending.group}
@@ -407,7 +437,7 @@ function ApprovalInbox({
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !canReassign(instance)}
                     onClick={() => {
                       setDecision({ instance, action: 'approve' });
                       setComment('');
@@ -418,7 +448,7 @@ function ApprovalInbox({
                   </button>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !canReassign(instance)}
                     onClick={() => {
                       setDecision({ instance, action: 'reject' });
                       setComment('');
@@ -443,6 +473,11 @@ function ApprovalInbox({
                   )}
                 </div>
               </div>
+              {!canReassign(instance) && (
+                <p className="text-sm text-slate-600">
+                  This approval is assigned to another user or operation group.
+                </p>
+              )}
               {!!instance.approvalHistory?.length && (
                 <details className="text-sm">
                   <summary className="cursor-pointer text-cyan-800">
@@ -541,7 +576,9 @@ function ApprovalInbox({
             <button
               type="submit"
               disabled={
-                busy || (decision.action === 'reject' && !comment.trim())
+                busy ||
+                !canReassign(decision.instance) ||
+                (decision.action === 'reject' && !comment.trim())
               }
               className="rounded bg-cyan-800 px-3 py-2 text-sm text-white disabled:opacity-50"
             >
