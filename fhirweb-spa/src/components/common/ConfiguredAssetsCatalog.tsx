@@ -760,17 +760,12 @@ export default function ConfiguredAssetsCatalog({
             </div>
           )}
           <ExpandableIntro>
-            Data Foundry provides a governed foundation for the data your
-            business depends on. Define standard FHIR resources or create custom
-            resources tailored to your domain, then store data within the
-            platform or connect existing databases and APIs. A consistent FHIR
-            interface, combined with configurable workflows, business rules, and
-            reliable event delivery, helps your applications and AI agents work
-            from trusted, interoperable data. The platform normalizes
-            terminology to create a semantic ontology layer that helps AI agents
-            understand how data concepts relate across resources and systems—all
-            without forcing a wholesale migration or custom integration for
-            every system.{' '}
+            Service Builder helps you organize and manage trusted business data.
+            Use standard data types or create your own, and connect existing
+            systems or store data on the platform. Shared terminology, workflows,
+            and business rules help applications and AI agents understand and
+            use data consistently across systems, without moving everything to
+            a new system.{' '}
             <button
               type="button"
               onClick={() => {

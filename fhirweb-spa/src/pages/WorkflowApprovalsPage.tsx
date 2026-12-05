@@ -21,8 +21,15 @@ const dateTime = (value?: string) => {
 };
 
 export default function WorkflowApprovalsPage() {
-  const [sandboxId, setSandboxId] = useState('');
-  const [sandboxInput, setSandboxInput] = useState('');
+  const [initialSelection] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      sandboxId: params.get('sandbox')?.trim() || '',
+      instanceId: params.get('instance')?.trim() || '',
+    };
+  });
+  const [sandboxId, setSandboxId] = useState(initialSelection.sandboxId);
+  const [sandboxInput, setSandboxInput] = useState(initialSelection.sandboxId);
   const [busy, setBusy] = useState(false);
   const [changeSets, setChangeSets] = useState<ServiceChangeSet[]>([]);
   const [setsError, setSetsError] = useState(false);
@@ -51,6 +58,11 @@ export default function WorkflowApprovalsPage() {
     <ApprovalInbox
       key={sandboxId || 'live'}
       sandboxId={sandboxId || undefined}
+      initialInstanceId={
+        sandboxId && sandboxId === initialSelection.sandboxId
+          ? initialSelection.instanceId
+          : ''
+      }
       busy={busy}
       setBusy={setBusy}
       environmentControls={
@@ -141,11 +153,13 @@ export default function WorkflowApprovalsPage() {
 
 function ApprovalInbox({
   sandboxId,
+  initialInstanceId,
   busy,
   setBusy,
   environmentControls,
 }: {
   sandboxId?: string;
+  initialInstanceId: string;
   busy: boolean;
   setBusy: (busy: boolean) => void;
   environmentControls: ReactNode;
@@ -160,7 +174,7 @@ function ApprovalInbox({
     action: 'approve' | 'reject';
   } | null>(null);
   const [comment, setComment] = useState('');
-  const [instanceId, setInstanceId] = useState('');
+  const [instanceId, setInstanceId] = useState(initialInstanceId);
   const [reassignTarget, setReassignTarget] =
     useState<WorkflowApprovalInstance | null>(null);
   const [newAssignee, setNewAssignee] = useState('');

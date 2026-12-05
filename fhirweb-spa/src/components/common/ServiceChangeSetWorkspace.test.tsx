@@ -35,17 +35,20 @@ vi.mock('./SandboxTestCaseManager', () => ({
 vi.mock('./DraftAssetDetail', () => ({
   default: ({
     asset,
+    readOnly,
     onBack,
     businessLogicProgress,
     eventsProgress,
   }: {
     asset: { resourceType: string };
+    readOnly?: boolean;
     onBack: () => void;
     businessLogicProgress?: React.ReactNode;
     eventsProgress?: React.ReactNode;
   }) => (
     <section aria-label="Selected draft resource">
       <h3>{asset.resourceType} details</h3>
+      {readOnly && <p>Read-only review</p>}
       {businessLogicProgress}
       {eventsProgress}
       <button type="button" onClick={onBack}>
@@ -95,6 +98,233 @@ afterEach(() => {
 });
 
 describe('service change set workspace', () => {
+  it('opens the verified linked AI setup from test data', async () => {
+    const onOpenSession = vi.fn();
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      etag: '"1"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        title: 'Order',
+        sessionId: 'session-1',
+        status: 'DRAFT',
+        tenantId: 'default',
+        createdBy: 'author',
+        needsReview: false,
+        permissions: { canEdit: true },
+        stages: [],
+        items: [],
+      },
+    });
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'session-1',
+      serviceChangeSetId: 'draft-1',
+      status: 'IN_PROGRESS',
+      stages: [],
+    });
+    render(
+      <ServiceChangeSetWorkspace
+        initialId="draft-1"
+        initialSection="test-data"
+        onBack={vi.fn()}
+        onOpenSession={onOpenSession}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open AI setup' }),
+    );
+    expect(onOpenSession).toHaveBeenCalledWith('session-1');
+  });
+
+  const pendingSet = {
+    serviceChangeSetId: 'draft-1',
+    title: 'Order',
+    status: 'PENDING_REVIEW',
+    tenantId: 'default',
+    createdBy: 'author',
+    needsReview: true,
+    items: [
+      {
+        type: 'BUSINESS_RULE',
+        key: 'rule-1',
+        action: 'CREATE',
+        appliesToWhenLive: 'TENANT',
+      },
+    ],
+    stages: [],
+  };
+
+  it('confirms author retraction and reloads the returned draft', async () => {
+    const pending = { ...pendingSet, permissions: { canRetract: true } };
+    const draft = {
+      ...pendingSet,
+      status: 'DRAFT',
+      permissions: { canSubmit: true },
+    };
+    vi.mocked(getServiceChangeSet)
+      .mockResolvedValueOnce({ data: pending, etag: '"7"' })
+      .mockResolvedValueOnce({ data: draft, etag: '"8"' });
+    vi.mocked(changeSetAction).mockResolvedValueOnce({
+      data: draft,
+      etag: '"8"',
+    });
+    render(
+      <ServiceChangeSetWorkspace
+        initialId="draft-1"
+        initialSection="review"
+        onBack={vi.fn()}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Retract submission' }),
+    );
+    let dialog = screen.getByRole('alertdialog', {
+      name: 'Retract submission?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(changeSetAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retract submission' }));
+    dialog = screen.getByRole('alertdialog', { name: 'Retract submission?' });
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Retract submission' }),
+    );
+    await waitFor(() =>
+      expect(changeSetAction).toHaveBeenCalledWith(
+        'draft-1',
+        'retract',
+        '"7"',
+        undefined,
+      ),
+    );
+    expect(
+      await screen.findByText(/retracted and returned to draft/),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Submit for review' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Retract submission' }),
+    ).toBeNull();
+  });
+
+  it('does not offer retract without server permission', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      data: { ...pendingSet, permissions: { canReject: true } },
+      etag: '"7"',
+    });
+    render(
+      <ServiceChangeSetWorkspace
+        initialId="draft-1"
+        initialSection="review"
+        onBack={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Request changes' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Retract submission' }),
+    ).toBeNull();
+  });
+
+  it('refreshes after a retract conflict without reporting success', async () => {
+    const pending = { ...pendingSet, permissions: { canRetract: true } };
+    vi.mocked(getServiceChangeSet)
+      .mockResolvedValueOnce({ data: pending, etag: '"7"' })
+      .mockResolvedValueOnce({ data: pending, etag: '"7"' });
+    vi.mocked(changeSetAction).mockRejectedValueOnce(
+      Object.assign(new Error('Conflict'), { status: 412 }),
+    );
+    render(
+      <ServiceChangeSetWorkspace
+        initialId="draft-1"
+        initialSection="review"
+        onBack={vi.fn()}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Retract submission' }),
+    );
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Retract submission',
+      }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Someone changed this onboarding set',
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(getServiceChangeSet).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/retracted and returned to draft/)).toBeNull();
+  });
+
+  it('sends a structured request and displays review history after return to draft', async () => {
+    const reviewerSet = { ...pendingSet, permissions: { canReject: true } };
+    const draft = {
+      ...pendingSet,
+      status: 'DRAFT',
+      permissions: { canSubmit: true },
+      reviewNote: 'Rename the field',
+      reviewRounds: [
+        {
+          roundNumber: 1,
+          reviewer: 'reviewer',
+          reviewedAt: '2026-12-03T00:00:00Z',
+          note: 'Rename the field',
+          items: ['BUSINESS_RULE:rule-1'],
+          elementRef: 'PurchaseOrder.lineItem.medicationCodeableConcept',
+          resolved: false,
+        },
+      ],
+    };
+    vi.mocked(getServiceChangeSet)
+      .mockResolvedValueOnce({ data: reviewerSet, etag: '"7"' })
+      .mockResolvedValueOnce({ data: draft, etag: '"8"' });
+    vi.mocked(changeSetAction).mockResolvedValueOnce({
+      data: draft,
+      etag: '"8"',
+    });
+    render(
+      <ServiceChangeSetWorkspace
+        initialId="draft-1"
+        initialSection="review"
+        onBack={vi.fn()}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Request changes' }),
+    );
+    const form = screen.getByRole('form', { name: 'Request changes' });
+    expect(
+      within(form).getByRole('button', { name: 'Send request' }),
+    ).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText('Requested changes'), {
+      target: { value: ' Rename the field ' },
+    });
+    fireEvent.click(within(form).getByRole('checkbox', { name: /rule 1/ }));
+    fireEvent.change(
+      within(form).getByLabelText('Element reference (optional)'),
+      { target: { value: 'PurchaseOrder.lineItem.medicationCodeableConcept' } },
+    );
+    fireEvent.click(within(form).getByRole('button', { name: 'Send request' }));
+    await waitFor(() =>
+      expect(changeSetAction).toHaveBeenCalledWith('draft-1', 'reject', '"7"', {
+        note: 'Rename the field',
+        items: ['BUSINESS_RULE:rule-1'],
+        elementRef: 'PurchaseOrder.lineItem.medicationCodeableConcept',
+      }),
+    );
+    const history = await screen.findByRole('region', {
+      name: 'Review history',
+    });
+    expect(history).toHaveTextContent('Round 1 · reviewer');
+    expect(history).toHaveTextContent('Unresolved');
+    expect(history).toHaveTextContent('Rename the field');
+    expect(history).toHaveTextContent('BUSINESS_RULE:rule-1');
+    expect(history).toHaveTextContent(
+      'PurchaseOrder.lineItem.medicationCodeableConcept',
+    );
+  });
+
   it('shows linked session stages and distinct evidence for each resource', async () => {
     const onOpenSession = vi.fn();
     vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
@@ -166,7 +396,9 @@ describe('service change set workspace', () => {
       within(setup).getByText(/Skipped · internal PostgreSQL/),
     ).toBeInTheDocument();
     fireEvent.click(
-      within(setup).getByRole('button', { name: 'View / resume setup' }),
+      within(setup).getByRole('button', {
+        name: 'View/Resume Onboarding Setup',
+      }),
     );
     expect(onOpenSession).toHaveBeenCalledWith('session-1');
     const progress = screen.getByRole('region', {
@@ -183,6 +415,53 @@ describe('service change set workspace', () => {
     ).toBeInTheDocument();
     expect(
       within(receipt).getByText('Internal PostgreSQL'),
+    ).toBeInTheDocument();
+  });
+  it('shows completed session phases alongside conflicting recorded stages', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      etag: '"1"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        sessionId: 'session-1',
+        title: 'Order',
+        status: 'DRAFT',
+        tenantId: 'default',
+        createdBy: 'author',
+        needsReview: false,
+        permissions: {},
+        stages: [],
+        items: [],
+      },
+    } as never);
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'session-1',
+      serviceChangeSetId: 'draft-1',
+      status: 'IN_PROGRESS',
+      phaseStatus: { '1': 'complete', '2': 'completed', '3': 'done' },
+      stages: [
+        { stage: 1, name: 'Model', status: 'NOT_STARTED' },
+        { stage: 2, name: 'APIs', status: 'NOT_STARTED' },
+        {
+          stage: 3,
+          name: 'Data sources',
+          status: 'SKIPPED',
+          summary: 'internal PostgreSQL',
+        },
+      ],
+    });
+    render(<ServiceChangeSetWorkspace initialId="draft-1" onBack={vi.fn()} />);
+    const setup = await screen.findByRole('region', {
+      name: 'AI-assisted setup',
+    });
+    expect(
+      await within(setup).findAllByText(
+        'AI phase: Complete · recorded stage: Not started',
+      ),
+    ).toHaveLength(2);
+    expect(
+      within(setup).getByText(
+        'AI phase: Complete · recorded stage: Skipped · internal PostgreSQL',
+      ),
     ).toBeInTheDocument();
   });
   it.each([
@@ -644,6 +923,37 @@ describe('service change set workspace', () => {
     });
     expect(url.getAttribute('rel')).toContain('noopener');
     expect(screen.queryByRole('link', { name: /javascript:/ })).toBeNull();
+  });
+
+  it('lets reviewers open resource configuration in read-only mode', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      etag: '"2"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        title: 'Submitted set',
+        status: 'IN_REVIEW',
+        tenantId: 'default',
+        createdBy: 'author',
+        permissions: { canEdit: false },
+        items: [
+          { type: 'RESOURCE_CONFIG', key: 'PurchaseOrder', action: 'CREATE' },
+        ],
+        stages: [],
+      },
+    } as never);
+
+    render(<ServiceChangeSetWorkspace initialId="draft-1" onBack={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Resources & Configuration',
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: /View resource configuration/ }),
+    );
+
+    expect(await screen.findByText('Read-only review')).toBeTruthy();
+    expect(screen.queryByText('This draft is not editable.')).toBeNull();
   });
 
   it('keeps set-wide stage actions in their respective tabs', async () => {

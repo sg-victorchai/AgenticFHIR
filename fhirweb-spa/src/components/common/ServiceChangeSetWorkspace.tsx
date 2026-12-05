@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import AiBrandIcon from './AiBrandIcon';
 import SandboxTestsPanel from './SandboxTestsPanel';
 import EmailTemplateManager from './EmailTemplateManager';
 import ItemHistory from './ItemHistory';
@@ -243,6 +244,11 @@ export default function ServiceChangeSetWorkspace({
     name: string;
     etag: string;
   } | null>(null);
+  const [confirmRetract, setConfirmRetract] = useState(false);
+  const [showChangeRequest, setShowChangeRequest] = useState(false);
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewItems, setReviewItems] = useState<string[]>([]);
+  const [elementRef, setElementRef] = useState('');
   const [pendingWorkflowNavigation, setPendingWorkflowNavigation] = useState<
     (() => void) | null
   >(null);
@@ -256,6 +262,14 @@ export default function ServiceChangeSetWorkspace({
   const [draftResourceType, setDraftResourceType] = useState<string | null>(
     null,
   );
+
+  useEffect(() => {
+    setConfirmRetract(false);
+    setShowChangeRequest(false);
+    setReviewNote('');
+    setReviewItems([]);
+    setElementRef('');
+  }, [selectedId]);
 
   useEffect(() => {
     let active = true;
@@ -490,15 +504,13 @@ export default function ServiceChangeSetWorkspace({
   };
 
   const act = async (
-    action: 'promote' | 'submit' | 'approve' | 'reject' | 'discard',
+    action: 'promote' | 'submit' | 'approve' | 'reject' | 'retract' | 'discard',
   ) => {
     if (!etag) {
       setError('This onboarding set has no ETag. Reload before continuing.');
       return;
     }
-    const note =
-      action === 'reject' ? window.prompt('Reason for rejection:') : null;
-    if (action === 'reject' && !note?.trim()) return;
+    if (action === 'reject' && !reviewNote.trim()) return;
     if (action === 'discard') {
       if (current) void openDiscard(current);
       return;
@@ -511,14 +523,26 @@ export default function ServiceChangeSetWorkspace({
         selectedId,
         action,
         etag,
-        note ? { note } : undefined,
+        action === 'reject'
+          ? {
+              note: reviewNote.trim(),
+              ...(reviewItems.length ? { items: reviewItems } : {}),
+              ...(elementRef.trim() ? { elementRef: elementRef.trim() } : {}),
+            }
+          : undefined,
       );
       setNotice(
-        `Onboarding set ${action === 'submit' ? 'submitted for review' : `${action} completed`}.`,
+        `Onboarding set ${action === 'submit' ? 'submitted for review' : action === 'reject' ? 'returned to draft with a change request' : action === 'retract' ? 'retracted and returned to draft' : `${action} completed`}.`,
       );
+      setConfirmRetract(false);
+      setShowChangeRequest(false);
+      setReviewNote('');
+      setReviewItems([]);
+      setElementRef('');
       setReload((value) => value + 1);
     } catch (failure) {
       if (failure instanceof ChangeSetError && failure.status === 412) {
+        setConfirmRetract(false);
         setError(
           'Someone changed this onboarding set. Review the refreshed version before continuing.',
         );
@@ -880,6 +904,16 @@ export default function ServiceChangeSetWorkspace({
           onConfirm={discard}
         />
       )}
+      {confirmRetract && (
+        <ConfirmationDialog
+          title="Retract submission?"
+          message="This returns the onboarding set to Draft so the author can make changes and submit it again. The sandbox is preserved."
+          confirmLabel="Retract submission"
+          busy={busy}
+          onCancel={() => setConfirmRetract(false)}
+          onConfirm={() => act('retract')}
+        />
+      )}
       {historyItem && (
         <div>
           <button
@@ -901,10 +935,36 @@ export default function ServiceChangeSetWorkspace({
       )}
       {current && !historyItem && (
         <>
-          {current.reviewNote && (
+          {current.reviewNote && !current.reviewRounds?.length && (
             <p className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm">
               Review note: {current.reviewNote}
             </p>
+          )}
+          {!!current.reviewRounds?.length && (
+            <section
+              aria-label="Review history"
+              className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm"
+            >
+              <h3 className="font-semibold">Review history</h3>
+              {current.reviewRounds.map((round, index) => (
+                <div
+                  key={`${round.roundNumber}-${index}`}
+                  className="mt-3 whitespace-pre-wrap"
+                >
+                  <p className="font-medium">
+                    Round {round.roundNumber} ·{' '}
+                    {round.reviewer || 'Reviewer not recorded'} ·{' '}
+                    {formatTimestamp(round.reviewedAt)} ·{' '}
+                    {round.resolved ? 'Resolved' : 'Unresolved'}
+                  </p>
+                  <p>{round.note}</p>
+                  {!!round.items?.length && (
+                    <p>Items: {round.items.join(', ')}</p>
+                  )}
+                  {round.elementRef && <p>Element: {round.elementRef}</p>}
+                </div>
+              ))}
+            </section>
           )}
           <nav
             aria-label="Onboarding set sections"
@@ -943,10 +1003,11 @@ export default function ServiceChangeSetWorkspace({
                   {current.sessionId && linkedSession && onOpenSession && (
                     <button
                       type="button"
-                      className="rounded border border-cyan-700 px-3 py-1 text-sm text-cyan-800"
+                      className="inline-flex items-center gap-2 rounded border border-cyan-700 px-2 py-1 text-sm font-medium text-cyan-800 hover:bg-cyan-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
                       onClick={() => onOpenSession(current.sessionId!)}
                     >
-                      View / resume setup
+                      <AiBrandIcon />
+                      <span>View/Resume Onboarding Setup</span>
                     </button>
                   )}
                 </div>
@@ -967,13 +1028,22 @@ export default function ServiceChangeSetWorkspace({
                       const stage = linkedSession.stages?.find(
                         (item) => item.stage === number,
                       );
+                      const phaseStatus =
+                        linkedSession.phaseStatus?.[String(number)];
+                      const phaseComplete =
+                        typeof phaseStatus === 'string' &&
+                        /^(complete|completed|done)$/i.test(phaseStatus.trim());
+                      const showPhaseCompletion =
+                        phaseComplete && stage?.status !== 'DONE';
                       return (
                         <div key={number}>
                           <span className="font-medium">
                             {stageDefinitions[number - 1].name}
                           </span>
                           <p className="text-slate-600">
-                            {stageStatusLabel(stage?.status)}
+                            {showPhaseCompletion
+                              ? `AI phase: Complete${stage?.status ? ` · recorded stage: ${stageStatusLabel(stage.status)}` : ''}`
+                              : stageStatusLabel(stage?.status)}
                             {stage?.summary ? ` · ${stage.summary}` : ''}
                           </p>
                         </div>
@@ -1080,7 +1150,14 @@ export default function ServiceChangeSetWorkspace({
                   Check readiness
                 </button>
                 {(
-                  ['promote', 'submit', 'approve', 'reject', 'discard'] as const
+                  [
+                    'promote',
+                    'submit',
+                    'approve',
+                    'reject',
+                    'retract',
+                    'discard',
+                  ] as const
                 )
                   .filter(
                     (action) =>
@@ -1101,19 +1178,110 @@ export default function ServiceChangeSetWorkspace({
                               ?.blockers?.length,
                           ))
                       }
-                      onClick={() => void act(action)}
+                      onClick={() => {
+                        if (action === 'reject') setShowChangeRequest(true);
+                        else if (action === 'retract') setConfirmRetract(true);
+                        else void act(action);
+                      }}
                       className={`rounded border px-3 py-2 text-sm disabled:opacity-50 ${action === 'discard' ? 'ml-auto border-rose-700 text-rose-800' : 'border-cyan-700 text-cyan-900'}`}
                     >
                       {action === 'submit'
                         ? 'Submit for review'
-                        : action === 'discard'
-                          ? 'Discard onboarding set'
-                          : action === 'promote'
-                            ? 'Promote to live'
-                            : action[0].toUpperCase() + action.slice(1)}
+                        : action === 'reject'
+                          ? 'Request changes'
+                          : action === 'retract'
+                            ? 'Retract submission'
+                            : action === 'discard'
+                              ? 'Discard onboarding set'
+                              : action === 'promote'
+                                ? 'Promote to live'
+                                : action[0].toUpperCase() + action.slice(1)}
                     </button>
                   ))}
               </div>
+              {showChangeRequest && current.permissions?.canReject && (
+                <form
+                  aria-label="Request changes"
+                  className="space-y-3 border border-slate-300 p-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void act('reject');
+                  }}
+                >
+                  <p className="text-sm">
+                    The onboarding set will return to Draft for the author to
+                    update and resubmit.
+                  </p>
+                  <label className="block text-sm font-medium">
+                    Requested changes
+                    <textarea
+                      required
+                      value={reviewNote}
+                      onChange={(event) => setReviewNote(event.target.value)}
+                      className="mt-1 block w-full rounded border border-slate-300 p-2"
+                      rows={4}
+                    />
+                  </label>
+                  {!!current.items?.length && (
+                    <fieldset className="space-y-1 text-sm">
+                      <legend className="font-medium">
+                        Related items (optional)
+                      </legend>
+                      {current.items.map((item) => {
+                        const reference = `${item.type}:${item.key}`;
+                        return (
+                          <label
+                            key={reference}
+                            className="flex items-start gap-2"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={reviewItems.includes(reference)}
+                              onChange={(event) =>
+                                setReviewItems((items) =>
+                                  event.target.checked
+                                    ? [...items, reference]
+                                    : items.filter(
+                                        (value) => value !== reference,
+                                      ),
+                                )
+                              }
+                            />
+                            <span>
+                              {changeActionLabel(item)} · {changeItemName(item)}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </fieldset>
+                  )}
+                  <label className="block text-sm font-medium">
+                    Element reference (optional)
+                    <input
+                      value={elementRef}
+                      onChange={(event) => setElementRef(event.target.value)}
+                      className="mt-1 block w-full rounded border border-slate-300 p-2"
+                    />
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={busy || !etag || !reviewNote.trim()}
+                      className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-900 disabled:opacity-50"
+                    >
+                      Send request
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setShowChangeRequest(false)}
+                      className="rounded border border-slate-300 px-3 py-2 text-sm"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
               {current.stages?.find((stage) => stage.stage === 8)?.blockers
                 ?.length ? (
                 <p className="border-l-4 border-amber-500 bg-amber-50 p-3 text-sm text-amber-950">
@@ -1264,33 +1432,31 @@ export default function ServiceChangeSetWorkspace({
               className="space-y-3"
             >
               {draftResourceType ? (
-                current.status === 'DRAFT' && current.permissions?.canEdit ? (
-                  <DraftAssetDetail
-                    asset={
-                      {
-                        resourceType: draftResourceType,
-                        status: 'DRAFT',
-                        serviceChangeSetId: current.serviceChangeSetId,
-                        authoringSource: 'portal',
-                        enabled: true,
-                        fhirVersions: ['R5'],
-                        businessRuleCount: 0,
-                        workflowName: null,
-                      } satisfies ConfiguredAsset
-                    }
-                    changeSetId={current.serviceChangeSetId}
-                    onBack={() => setDraftResourceType(null)}
-                    onOpenChangeSet={() => setDetailSection('review')}
-                    onOpenWorkflows={() => setDetailSection('automation')}
-                    businessLogicProgress={stageProgress(4)}
-                    eventsProgress={stageProgress(5)}
-                    onConfigurationChanged={() =>
-                      setReload((value) => value + 1)
-                    }
-                  />
-                ) : (
-                  <p role="status">This draft is not editable.</p>
-                )
+                <DraftAssetDetail
+                  asset={
+                    {
+                      resourceType: draftResourceType,
+                      status: 'DRAFT',
+                      serviceChangeSetId: current.serviceChangeSetId,
+                      authoringSource: 'portal',
+                      enabled: true,
+                      fhirVersions: ['R5'],
+                      businessRuleCount: 0,
+                      workflowName: null,
+                    } satisfies ConfiguredAsset
+                  }
+                  changeSetId={current.serviceChangeSetId}
+                  readOnly={
+                    current.status !== 'DRAFT' ||
+                    current.permissions?.canEdit !== true
+                  }
+                  onBack={() => setDraftResourceType(null)}
+                  onOpenChangeSet={() => setDetailSection('review')}
+                  onOpenWorkflows={() => setDetailSection('automation')}
+                  businessLogicProgress={stageProgress(4)}
+                  eventsProgress={stageProgress(5)}
+                  onConfigurationChanged={() => setReload((value) => value + 1)}
+                />
               ) : (
                 <>
                   <h3 className="font-semibold">
@@ -1333,6 +1499,19 @@ export default function ServiceChangeSetWorkspace({
           {detailSection === 'test-data' && (
             <section aria-label="Sandbox test data" className="space-y-5">
               {stageProgress(6)}
+              {current.status === 'DRAFT' &&
+                current.permissions?.canEdit &&
+                current.sessionId &&
+                linkedSession &&
+                onOpenSession && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSession(current.sessionId!)}
+                    className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-900"
+                  >
+                    Open AI setup
+                  </button>
+                )}
               <div className="border-t border-slate-200 pt-4">
                 <button
                   type="button"
@@ -1422,6 +1601,40 @@ export default function ServiceChangeSetWorkspace({
           {detailSection === 'tests' && (
             <section aria-label="Sandbox tests" className="space-y-5">
               {stageProgress(7)}
+              <div className="flex justify-end border-b border-slate-200 pb-3">
+                <button
+                  type="button"
+                  aria-expanded={showTestManager}
+                  onClick={() => setShowTestManager((visible) => !visible)}
+                  className="text-sm font-semibold text-cyan-800 underline"
+                >
+                  {showTestManager
+                    ? 'Hide test maintenance'
+                    : 'Manage test cases'}
+                </button>
+              </div>
+              {showTestManager && (
+                <SandboxTestCaseManager
+                  changeSetId={current.serviceChangeSetId}
+                  canEdit={Boolean(current.permissions?.canEdit)}
+                  onChanged={() => {
+                    setSandboxRevision((value) => value + 1);
+                    setEtag(null);
+                    void getServiceChangeSet(current.serviceChangeSetId)
+                      .then((result) => {
+                        setCurrent(result.data);
+                        setEtag(result.etag);
+                      })
+                      .catch((failure: unknown) =>
+                        setError(
+                          failure instanceof Error
+                            ? failure.message
+                            : 'Unable to refresh the onboarding set.',
+                        ),
+                      );
+                  }}
+                />
+              )}
               <SandboxTestsPanel
                 key={`${current.serviceChangeSetId}:${sandboxRevision}`}
                 changeSetId={current.serviceChangeSetId}
@@ -1442,42 +1655,6 @@ export default function ServiceChangeSetWorkspace({
                     );
                 }}
               />
-              <div className="border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  aria-expanded={showTestManager}
-                  onClick={() => setShowTestManager((visible) => !visible)}
-                  className="text-sm font-semibold text-cyan-800 underline"
-                >
-                  {showTestManager
-                    ? 'Hide test maintenance'
-                    : 'Manage test cases'}
-                </button>
-                {showTestManager && (
-                  <div className="mt-3">
-                    <SandboxTestCaseManager
-                      changeSetId={current.serviceChangeSetId}
-                      canEdit={Boolean(current.permissions?.canEdit)}
-                      onChanged={() => {
-                        setSandboxRevision((value) => value + 1);
-                        setEtag(null);
-                        void getServiceChangeSet(current.serviceChangeSetId)
-                          .then((result) => {
-                            setCurrent(result.data);
-                            setEtag(result.etag);
-                          })
-                          .catch((failure: unknown) =>
-                            setError(
-                              failure instanceof Error
-                                ? failure.message
-                                : 'Unable to refresh the onboarding set.',
-                            ),
-                          );
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
             </section>
           )}
           {detailSection === 'automation' && (

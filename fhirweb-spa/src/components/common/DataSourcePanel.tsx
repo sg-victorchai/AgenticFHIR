@@ -15,10 +15,12 @@ export default function DataSourcePanel({
   resourceType,
   changeSetId,
   canWriteAllTenants = false,
+  readOnly = false,
 }: {
   resourceType: string;
   changeSetId?: string;
   canWriteAllTenants?: boolean;
+  readOnly?: boolean;
 }) {
   const [setting, setSetting] = useState<DataSourceSetting | null>(null);
   const [sources, setSources] = useState<DataSource[]>([]);
@@ -149,7 +151,7 @@ export default function DataSourcePanel({
               {problem}
             </p>
           ))}
-          {changeSetId && (
+          {changeSetId && !readOnly && (
             <div className="flex flex-wrap items-end gap-3 border-t border-slate-200 pt-3">
               <label className="grid gap-1">
                 Data source
@@ -239,7 +241,7 @@ export default function DataSourcePanel({
               ) : null}
             </div>
           )}
-          {changeSetId && (
+          {changeSetId && !readOnly && (
             <details className="border-t border-slate-200 pt-3">
               <summary className="cursor-pointer font-medium">
                 Mapping and storage draft tools

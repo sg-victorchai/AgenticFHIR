@@ -128,7 +128,7 @@ describe('DataAssetsPage', () => {
 
     expect(
       await screen.findByRole('heading', {
-        name: 'System catalogue of data, APIs, business logic, and workspace for managing onboarding',
+        name: 'Resource Catalogue and Service Builder',
       }),
     ).toBeTruthy();
     expect(document.title).toBe('Service Marketplace | AgentiFHIR Platform');

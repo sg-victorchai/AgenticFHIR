@@ -48,6 +48,21 @@ function approvalAction(test: SandboxTestCase): boolean {
   );
 }
 
+function approvalInboxLink(changeSetId: string, test: SandboxTestCase): string {
+  const params = new URLSearchParams({ sandbox: changeSetId });
+  const instance = test.request.path.match(
+    /\/WorkflowInstance\/([^/?]+)\//i,
+  )?.[1];
+  if (instance) {
+    try {
+      params.set('instance', decodeURIComponent(instance));
+    } catch {
+      return `/smartapp/my-approvals?${params}`;
+    }
+  }
+  return `/smartapp/my-approvals?${params}`;
+}
+
 export default function SandboxTestsPanel({
   changeSetId,
   canEdit,
@@ -322,11 +337,22 @@ export default function SandboxTestsPanel({
                   ? new Date(test.lastRunAt)
                   : null;
               return (
-                <li key={test.testId} className="py-2 text-sm">
+                <li
+                  key={test.testId}
+                  className="flex flex-wrap items-start gap-3 py-2 text-sm"
+                >
                   <details>
                     <summary className="cursor-pointer">
                       <strong>{test.testId}</strong> ·{' '}
-                      {latest?.result || test.lastResult || 'Not run'}
+                      <span
+                        className={
+                          (latest?.result || test.lastResult) === 'FAILED'
+                            ? 'font-bold text-rose-700'
+                            : 'text-slate-700'
+                        }
+                      >
+                        {latest?.result || test.lastResult || 'Not run'}
+                      </span>
                       {approvalAction(test) && (
                         <span className="ml-2 font-medium text-amber-800">
                           Approval action
@@ -343,6 +369,24 @@ export default function SandboxTestsPanel({
                     <SandboxTestCaseDetails
                       test={latest ? { ...test, lastDetail: latest } : test}
                     />
+                    {approvalAction(test) && (
+                      <div className="mt-3 space-y-2 text-sm text-slate-700">
+                        <p>
+                          Approval tests use the signed-in caller. The assigned
+                          user or an authorized group member must run the test.
+                          Manual decisions do not record a test result; running
+                          tests resets sandbox data and replays enabled seeds.
+                        </p>
+                        <a
+                          href={approvalInboxLink(changeSetId, test)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-cyan-800 underline"
+                        >
+                          Open sandbox approvals
+                        </a>
+                      </div>
+                    )}
                     {runId && (
                       <button
                         type="button"
@@ -353,6 +397,26 @@ export default function SandboxTestsPanel({
                       </button>
                     )}
                   </details>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(
+                          async () =>
+                            setResults(
+                              await runSandboxTests(changeSetId, true, [
+                                test.testId,
+                              ]),
+                            ),
+                          `Test ${test.testId} finished.`,
+                        )
+                      }
+                      className="shrink-0 rounded border border-cyan-700 px-3 py-1 text-sm text-cyan-900 disabled:opacity-50"
+                    >
+                      Run
+                    </button>
+                  )}
                 </li>
               );
             })}

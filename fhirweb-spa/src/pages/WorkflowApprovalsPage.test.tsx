@@ -38,9 +38,54 @@ vi.mock('../services/serviceChangeSetService', () => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  window.history.replaceState({}, '', '/');
 });
 
 describe('WorkflowApprovalsPage', () => {
+  it('opens a linked sandbox and prefills the instance without making a decision', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/my-approvals?sandbox=set%2F1&instance=po%2Fone',
+    );
+    vi.mocked(listMyPendingWorkflowApprovals).mockResolvedValue([]);
+    vi.mocked(getWorkflowApprovalInstance).mockResolvedValue({
+      resourceType: 'WorkflowInstance',
+      id: 'po/one',
+      pendingApproval: {},
+    });
+    vi.mocked(decideWorkflowApproval).mockResolvedValue({
+      resourceType: 'WorkflowInstance',
+      id: 'po/one',
+    });
+    render(<WorkflowApprovalsPage />);
+    expect(screen.getByText('Sandbox: set/1')).toBeVisible();
+    expect(screen.getByLabelText('WorkflowInstance ID')).toHaveValue('po/one');
+    await waitFor(() =>
+      expect(listMyPendingWorkflowApprovals).toHaveBeenCalledWith('set/1'),
+    );
+    expect(listMyPendingWorkflowApprovals).not.toHaveBeenCalledWith(undefined);
+    expect(getWorkflowApprovalInstance).not.toHaveBeenCalled();
+    expect(decideWorkflowApproval).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open instance' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
+    const form = screen.getByRole('form', { name: 'reject approval' });
+    fireEvent.change(within(form).getByLabelText(/Comment/), {
+      target: { value: 'Not approved' },
+    });
+    fireEvent.click(
+      within(form).getByRole('button', { name: 'Confirm rejection' }),
+    );
+    await waitFor(() =>
+      expect(decideWorkflowApproval).toHaveBeenCalledWith(
+        'po/one',
+        'reject',
+        'Not approved',
+        'set/1',
+      ),
+    );
+    expect(getWorkflowApprovalInstance).toHaveBeenCalledWith('po/one', 'set/1');
+  });
   it('lets users select an available onboarding set', async () => {
     vi.mocked(listServiceChangeSets).mockResolvedValueOnce([
       {

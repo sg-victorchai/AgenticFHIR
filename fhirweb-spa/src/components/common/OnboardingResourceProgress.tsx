@@ -30,6 +30,30 @@ function operationMatches(item: ChangeSetItem, type: string): boolean {
   );
 }
 
+export function draftStageEvidence(items: ChangeSetItem[]) {
+  const resources = items
+    .filter(
+      (item) => item.type === 'RESOURCE_CONFIG' && item.action !== 'DELETE',
+    )
+    .map((item) => item.key);
+  return {
+    model:
+      resources.length > 0 &&
+      resources.every((resource) =>
+        items.some((item) => matches(item, resource, 'StructureDefinition')),
+      ),
+    apis:
+      resources.length > 0 &&
+      resources.every((resource) =>
+        items.some(
+          (item) =>
+            matches(item, resource, 'SearchParameter') ||
+            operationMatches(item, resource),
+        ),
+      ),
+  };
+}
+
 export default function OnboardingResourceProgress({
   changeSetId,
   items,

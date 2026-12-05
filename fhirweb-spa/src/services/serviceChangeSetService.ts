@@ -12,6 +12,16 @@ export interface ChangeSetItem {
   promotedContent?: unknown;
 }
 
+export interface ReviewRound {
+  roundNumber: number;
+  reviewer: string;
+  reviewedAt: string;
+  note: string;
+  items?: string[];
+  elementRef?: string;
+  resolved: boolean;
+}
+
 export interface ServiceChangeSet {
   serviceChangeSetId: string;
   title: string;
@@ -33,6 +43,7 @@ export interface ServiceChangeSet {
     canSubmit?: boolean;
     canApprove?: boolean;
     canReject?: boolean;
+    canRetract?: boolean;
     canDiscard?: boolean;
   };
   validationReport?: unknown;
@@ -41,6 +52,7 @@ export interface ServiceChangeSet {
   mappingImpact?: unknown;
   ddlImpact?: unknown;
   reviewNote?: string | null;
+  reviewRounds?: ReviewRound[] | null;
 }
 
 export class ChangeSetError extends Error {
@@ -150,9 +162,9 @@ export const validateServiceChangeSet = (id: string) =>
   }>(`/${encodeURIComponent(id)}/$validate`, { method: 'POST' });
 export const changeSetAction = (
   id: string,
-  action: 'promote' | 'submit' | 'approve' | 'reject' | 'discard',
+  action: 'promote' | 'submit' | 'approve' | 'reject' | 'retract' | 'discard',
   etag: string,
-  body?: { note: string },
+  body?: { note: string; items?: string[]; elementRef?: string },
 ) =>
   call<ServiceChangeSet>(`/${encodeURIComponent(id)}/$${action}`, {
     method: 'POST',
@@ -178,7 +190,7 @@ export interface SandboxTestCase {
   lastResult?: string | null;
   lastRunId?: string | null;
   lastRunAt?: string | null;
-  lastDetail?: { failures?: unknown[] } | null;
+  lastDetail?: { status?: number; failures?: unknown[] } | null;
 }
 
 export const listSandboxSeeds = (id: string) =>
@@ -215,7 +227,7 @@ export const createSandboxTest = (id: string, test: SandboxTestCase) => {
     body: JSON.stringify(test),
   }).then((result) => result.data);
 };
-export const runSandboxTests = (id: string, reset = true) =>
+export const runSandboxTests = (id: string, reset = true, testIds?: string[]) =>
   call<{
     results: Array<{
       testId: string;
@@ -230,7 +242,10 @@ export const runSandboxTests = (id: string, reset = true) =>
     errors: number;
   }>(`/${encodeURIComponent(id)}/$run-tests`, {
     method: 'POST',
-    body: JSON.stringify({ reset }),
+    body: JSON.stringify({
+      reset,
+      ...(testIds?.length ? { testIds } : {}),
+    }),
   }).then((result) => result.data);
 
 export const getSandboxRun = (id: string, runId: string) =>

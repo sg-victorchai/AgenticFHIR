@@ -183,7 +183,9 @@ describe('draft asset detail', () => {
         onOpenChangeSet={vi.fn()}
       />,
     );
-    expect(screen.getByText('Draft · live after review')).toBeTruthy();
+    expect(
+      screen.getByText('Proposed configuration · not live until promotion'),
+    ).toBeTruthy();
     await waitFor(() =>
       expect(getAssetBusinessRules).toHaveBeenCalledWith(
         'PurchaseOrderReceipt',

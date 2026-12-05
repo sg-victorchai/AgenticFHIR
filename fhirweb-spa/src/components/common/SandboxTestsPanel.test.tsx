@@ -32,6 +32,33 @@ afterEach(() => {
 });
 
 describe('sandbox testing', () => {
+  it('runs only the selected test case', async () => {
+    vi.mocked(listSandboxTests).mockResolvedValueOnce([
+      {
+        testId: 'first',
+        request: { method: 'GET', path: '/fhir/r5/Patient' },
+        expect: { status: 200 },
+      },
+      {
+        testId: 'second',
+        request: { method: 'GET', path: '/fhir/r5/Observation' },
+        expect: { status: 200 },
+      },
+    ]);
+    vi.mocked(runSandboxTests).mockResolvedValueOnce({
+      results: [{ testId: 'second', result: 'PASSED', runId: 'run-second' }],
+      passed: 1,
+      failed: 0,
+      errors: 0,
+    });
+    render(<SandboxTestsPanel changeSetId="draft-1" canEdit />);
+    const second = await screen.findByText('second', { selector: 'strong' });
+    fireEvent.click(second.closest('li')!.querySelector('button')!);
+    await waitFor(() =>
+      expect(runSandboxTests).toHaveBeenCalledWith('draft-1', true, ['second']),
+    );
+    expect(await screen.findByText(/1 passed/)).toBeInTheDocument();
+  });
   it('places the run action before the test list and explains read-only access', async () => {
     vi.mocked(listSandboxTests).mockResolvedValueOnce([
       {
@@ -110,6 +137,37 @@ describe('sandbox testing', () => {
     expect(transition).toHaveTextContent('Approval action');
     expect(transition).toHaveTextContent('Previous run:');
   });
+  it('links approval tests to the sandbox inbox and explains authorization failures', async () => {
+    vi.mocked(listSandboxTests).mockResolvedValueOnce([
+      {
+        testId: 'approval',
+        request: {
+          method: 'POST',
+          path: '/fhir/r5/WorkflowInstance/po%2Fone/$approve',
+        },
+        expect: { status: 200 },
+        lastResult: 'FAILED',
+        lastDetail: { status: 403 },
+      },
+    ]);
+    render(<SandboxTestsPanel changeSetId="set/1" canEdit />);
+    fireEvent.click(
+      await screen.findByText('approval', { selector: 'strong' }),
+    );
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'The current caller is not authorized',
+    );
+    expect(
+      screen.getByText(/Manual decisions do not record a test result/),
+    ).toBeVisible();
+    const link = screen.getByRole('link', { name: 'Open sandbox approvals' });
+    expect(link).toHaveAttribute(
+      'href',
+      '/smartapp/my-approvals?sandbox=set%2F1&instance=po%2Fone',
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(runSandboxTests).not.toHaveBeenCalled();
+  });
   it('shows purpose, input, expectations and actual run output', async () => {
     const savedTests = [
       {
@@ -122,7 +180,7 @@ describe('sandbox testing', () => {
         },
         expect: { status: 422 },
         lastResult: 'FAILED',
-        lastDetail: { failures: ['status 201, expected 422'] },
+        lastDetail: { status: 201, failures: ['status 201, expected 422'] },
       },
     ];
     vi.mocked(listSandboxTests)
@@ -147,6 +205,13 @@ describe('sandbox testing', () => {
     expect(screen.getByText('Reject excessive receipts')).not.toBeVisible();
     fireEvent.click(summary);
     expect(screen.getByText('Reject excessive receipts')).toBeVisible();
+    expect(screen.getByText('FAILED')).toHaveClass(
+      'font-bold',
+      'text-rose-700',
+    );
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      'Expected HTTP 422, but received HTTP 201',
+    );
     expect(screen.getByText('Input', { selector: 'dt' })).toBeInTheDocument();
     expect(
       screen.getByText('Expected output', { selector: 'dt' }),
