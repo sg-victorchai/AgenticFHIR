@@ -867,7 +867,7 @@ export default function ServiceOnboarding({
       : isRuleAuthoring
         ? 'Author Business Rules'
         : isReconcile
-          ? `Update ${resourceType || 'Data Asset'}`
+          ? `Update ${resourceType || 'Service Asset'}`
           : 'AI-assisted Setup';
     const phaseItems = isReconcile
       ? reconcilePhases
@@ -894,7 +894,7 @@ export default function ServiceOnboarding({
                     ? 'AI-Assisted Authoring'
                     : isReconcile
                       ? 'AI-Assisted Reconcile'
-                      : 'New Data Asset · AI Assisted'}
+                      : 'New Service Asset · AI Assisted'}
               </p>
               <h2 className="break-words text-xl font-semibold text-slate-900">
                 {sessionTitle}
@@ -944,7 +944,7 @@ export default function ServiceOnboarding({
               onClick={onBack}
               className="rounded border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              Back to Asset List
+              Back to Service Assets
             </button>
           </div>
         </header>
@@ -1256,7 +1256,7 @@ export default function ServiceOnboarding({
           ) : (
             <div className="border-l-4 border-emerald-600 bg-emerald-50 p-4">
               <h3 className="font-semibold text-emerald-900">
-                {resourceType || 'Your data asset'} is ready.
+                {resourceType || 'Your service asset'} is ready.
               </h3>
               <p className="mt-1 text-sm text-emerald-800">
                 The onboarding session is complete.
@@ -1316,7 +1316,7 @@ export default function ServiceOnboarding({
                 disabled={busy || sending}
                 rows={2}
                 style={{ height: composerHeight }}
-                placeholder="Describe the data asset you want to configure…"
+                placeholder="Describe the service asset you want to configure…"
                 className="min-h-[84px] w-full resize-none rounded border border-slate-300 px-3 py-5 pb-12 pr-14 text-sm disabled:bg-slate-100"
               />
             </label>
@@ -1417,7 +1417,7 @@ export default function ServiceOnboarding({
             onClick={onBack}
             className="rounded border border-cyan-700 bg-cyan-50 px-3 py-2 text-sm font-semibold text-cyan-900 hover:bg-cyan-100 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2"
           >
-            Back to Asset List
+            Back to Service Assets
           </button>
           <button
             type="button"
@@ -1431,7 +1431,7 @@ export default function ServiceOnboarding({
             }}
             className="rounded bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
-            + New Asset
+            + New Service Asset
           </button>
         </div>
       </div>

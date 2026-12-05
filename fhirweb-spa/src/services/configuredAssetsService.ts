@@ -40,6 +40,7 @@ export interface DataSourceSetting {
   providerId?: string;
   status: 'LIVE' | 'DRAFT';
   schema?: { name?: string; type?: string };
+  availableSchemas?: Array<{ name: string; label: string; category: string }>;
   platformSetting?: { providerId?: string };
   mapping?: {
     status?: string;
@@ -350,6 +351,31 @@ export interface OperationGroupMember {
   grantedBy?: string | null;
 }
 
+export const listOperationGroupUserNames = async (): Promise<
+  Record<string, string>
+> => {
+  const names: Record<string, string> = {};
+  let page = 0;
+  let last = false;
+  while (!last) {
+    const result = await request<{
+      content: Array<{ id: string; username?: string | null }>;
+      last: boolean;
+    }>(
+      `/api/admin/users?${new URLSearchParams({ page: String(page), size: '100' })}`,
+    );
+    if (!Array.isArray(result?.content) || typeof result.last !== 'boolean') {
+      throw new Error('Invalid user directory response.');
+    }
+    for (const user of result.content) {
+      if (user.username?.trim()) names[user.id] = user.username.trim();
+    }
+    last = result.last;
+    page += 1;
+  }
+  return names;
+};
+
 export interface WorkflowApprovalInstance {
   resourceType: 'WorkflowInstance';
   id: string;
@@ -566,6 +592,7 @@ export const saveDataSource = (
     appliesTo: 'TENANT' | 'ALL_TENANTS';
     kind: 'INTERNAL' | 'REGISTERED';
     providerId?: string;
+    schema?: { name: string; type: string };
   },
 ) =>
   request<unknown>(

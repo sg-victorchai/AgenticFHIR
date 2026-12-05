@@ -7,6 +7,7 @@ export interface ChangeSetItem {
   key: string;
   action: string;
   appliesToWhenLive: string;
+  changedAt?: string | null;
   previousContent?: unknown;
   proposedContent?: unknown;
   promotedContent?: unknown;

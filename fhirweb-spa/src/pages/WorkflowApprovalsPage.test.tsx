@@ -42,6 +42,83 @@ afterEach(() => {
 });
 
 describe('WorkflowApprovalsPage', () => {
+  it('shows the next approval and prevents the previous approver from deciding it', async () => {
+    vi.mocked(getServiceCapabilities).mockResolvedValueOnce({
+      userId: 'po-platform-admin',
+      roles: [],
+    } as never);
+    vi.mocked(listMyOperationGroups).mockResolvedValueOnce([]);
+    vi.mocked(listMyPendingWorkflowApprovals)
+      .mockResolvedValueOnce([
+        {
+          resourceType: 'WorkflowInstance',
+          id: 'order',
+          pendingApproval: {
+            stageId: 'stage-1',
+            assignedTo: 'po-platform-admin',
+          },
+        },
+      ])
+      .mockResolvedValue([]);
+    const next = {
+      resourceType: 'WorkflowInstance' as const,
+      id: 'order',
+      currentStage: 'stage-2',
+      pendingApproval: { stageId: 'stage-2', group: 'PO_BIZ_APPROVAL' },
+    };
+    vi.mocked(decideWorkflowApproval).mockResolvedValueOnce(next);
+    vi.mocked(getWorkflowApprovalInstance).mockResolvedValueOnce(next);
+    render(<WorkflowApprovalsPage />);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    await waitFor(() => expect(approve).toBeEnabled());
+    fireEvent.click(approve);
+    fireEvent.click(
+      within(screen.getByRole('form', { name: 'approve approval' })).getByRole(
+        'button',
+        { name: 'Confirm approval' },
+      ),
+    );
+    expect(await screen.findByText(/Next approval: stage-2/)).toHaveTextContent(
+      'PO_BIZ_APPROVAL',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Confirm approval' }),
+    ).toBeNull();
+    fireEvent.change(screen.getByLabelText('WorkflowInstance ID'), {
+      target: { value: 'order' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open instance' }));
+    expect(
+      await screen.findByText('Operation group: PO_BIZ_APPROVAL'),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+    expect(
+      screen.getByText(
+        'This approval is assigned to another user or operation group.',
+      ),
+    ).toBeVisible();
+    expect(decideWorkflowApproval).toHaveBeenCalledTimes(1);
+  });
+  it('allows an active group member to decide a manually opened approval', async () => {
+    vi.mocked(listMyPendingWorkflowApprovals).mockResolvedValue([]);
+    vi.mocked(getWorkflowApprovalInstance).mockResolvedValueOnce({
+      resourceType: 'WorkflowInstance',
+      id: 'order',
+      pendingApproval: { group: 'finance-approver' },
+    });
+    render(<WorkflowApprovalsPage />);
+    fireEvent.change(screen.getByLabelText('WorkflowInstance ID'), {
+      target: { value: 'order' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open instance' }));
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    await waitFor(() => expect(approve).toBeEnabled());
+    fireEvent.click(approve);
+    expect(
+      screen.getByRole('button', { name: 'Confirm approval' }),
+    ).toBeEnabled();
+  });
   it('opens a linked sandbox and prefills the instance without making a decision', async () => {
     window.history.replaceState(
       {},
@@ -191,6 +268,20 @@ describe('WorkflowApprovalsPage', () => {
       ),
     );
     expect(getWorkflowApprovalInstance).toHaveBeenCalledWith('known', 'set-1');
+  });
+
+  it('shows the user assigned to a pending approval', async () => {
+    vi.mocked(listMyPendingWorkflowApprovals).mockResolvedValueOnce([
+      {
+        resourceType: 'WorkflowInstance',
+        id: 'assigned',
+        pendingApproval: { assignedTo: 'po-platform-admin' },
+      },
+    ]);
+    render(<WorkflowApprovalsPage />);
+    expect(
+      await screen.findByText('Assigned to: po-platform-admin'),
+    ).toBeVisible();
   });
 
   it('keeps sandbox selected and displays access errors without falling back to live', async () => {

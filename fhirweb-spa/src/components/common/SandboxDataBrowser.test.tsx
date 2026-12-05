@@ -46,6 +46,63 @@ const inventory = {
 };
 
 describe('SandboxDataBrowser', () => {
+  it('explains copied workflow definitions and lists each record once', async () => {
+    const workflowInventory = {
+      ...inventory,
+      totalResources: 1,
+      resourceTypes: [
+        {
+          resourceType: 'WorkflowDefinition',
+          count: 1,
+          truncated: false,
+          resources: [{ id: 'workflow-1', origin: 'COPIED' }],
+        },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async (url: RequestInfo | URL) =>
+          new Response(
+            JSON.stringify(
+              String(url).includes('?page=')
+                ? {
+                    resourceType: 'Bundle',
+                    type: 'collection',
+                    entry: [
+                      {
+                        resource: { id: 'workflow-1' },
+                        sandbox: { origin: 'COPIED' },
+                      },
+                    ],
+                    _meta: {
+                      page: 0,
+                      pageSize: 50,
+                      totalPages: 1,
+                      hasNextPage: false,
+                    },
+                  }
+                : workflowInventory,
+            ),
+          ),
+      ),
+    );
+    render(<SandboxDataBrowser changeSetId="draft" />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'WorkflowDefinition 1 record',
+      }),
+    );
+    expect(
+      await screen.findByText(
+        /copied into the sandbox from an existing definition/,
+      ),
+    ).toBeVisible();
+    expect(
+      await screen.findAllByRole('button', { name: 'workflow-1' }),
+    ).toHaveLength(1);
+    expect(screen.getByText('COPIED')).toBeVisible();
+  });
   it('browses authenticated pages and safely displays selected resource versions', async () => {
     const fetchMock = vi.fn(
       async (url: RequestInfo | URL, _init?: RequestInit) => {
@@ -96,7 +153,15 @@ describe('SandboxDataBrowser', () => {
             JSON.stringify({
               resourceType: 'Bundle',
               type: 'collection',
-              entry: [{ resource: { id: 'one' } }],
+              entry: [
+                {
+                  resource: { id: 'one' },
+                  sandbox: {
+                    origin: 'SEEDED',
+                    lastChange: { action: 'CREATE', runId: 'run-1' },
+                  },
+                },
+              ],
               _meta: {
                 page: 0,
                 pageSize: 50,
@@ -113,8 +178,7 @@ describe('SandboxDataBrowser', () => {
 
     expect(await screen.findByText('2 total resources')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Patient 2 records' }));
-    expect(screen.getByText(/Inventory IDs are limited/)).toBeTruthy();
-    expect(screen.getByText('SEEDED')).toBeTruthy();
+    expect(await screen.findByText('SEEDED')).toBeTruthy();
     expect(screen.getByText('CREATE · run-1')).toBeTruthy();
     expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
@@ -189,7 +253,7 @@ describe('SandboxDataBrowser', () => {
           JSON.stringify({
             resourceType: 'Bundle',
             type: 'collection',
-            entry: [],
+            entry: [{ resource: { id: 'one' } }],
             _meta: { page: 0, pageSize: 50, totalPages: 0, hasNextPage: false },
           }),
         );
@@ -248,7 +312,7 @@ describe('SandboxDataBrowser', () => {
             JSON.stringify({
               resourceType: 'Bundle',
               type: 'collection',
-              entry: [{ resource: { id: 'two' } }],
+              entry: [{ resource: { id: 'one' } }, { resource: { id: 'two' } }],
               _meta: {
                 page: 0,
                 pageSize: 50,

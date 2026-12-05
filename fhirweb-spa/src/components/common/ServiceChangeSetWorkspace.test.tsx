@@ -23,6 +23,19 @@ import {
 vi.mock('./SandboxTestsPanel', () => ({
   default: () => <div>Test evidence</div>,
 }));
+vi.mock('./DataSourcePanel', () => ({
+  default: ({
+    resourceType,
+    changeSetId,
+  }: {
+    resourceType: string;
+    changeSetId: string;
+  }) => (
+    <div>
+      Data source for {resourceType} in {changeSetId}
+    </div>
+  ),
+}));
 vi.mock('./SandboxTestCaseManager', () => ({
   default: ({
     changeSetId,
@@ -98,6 +111,374 @@ afterEach(() => {
 });
 
 describe('service change set workspace', () => {
+  it('uses the service detail back label when opened from a service', async () => {
+    vi.mocked(listServiceChangeSets).mockResolvedValueOnce([]);
+    const onBack = vi.fn();
+    render(
+      <ServiceChangeSetWorkspace
+        onBack={onBack}
+        backLabel="Back to Service Detail"
+      />,
+    );
+    await screen.findByText('No onboarding sets.');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Back to Service Detail' }),
+    );
+    expect(onBack).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole('button', { name: 'Back to Service Assets' }),
+    ).toBeNull();
+  });
+  it('highlights the active list tab and supports keyboard switching', async () => {
+    vi.mocked(listServiceChangeSets).mockResolvedValue([]);
+    render(<ServiceChangeSetWorkspace onBack={vi.fn()} />);
+    await screen.findByText('No onboarding sets.');
+    const setsTab = screen.getByRole('tab', { name: 'Onboarding Sets' });
+    const reviewTab = screen.getByRole('tab', { name: 'Pending review' });
+    expect(setsTab).toHaveAttribute('aria-selected', 'true');
+    expect(setsTab).toHaveClass('border-cyan-600');
+    expect(reviewTab).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(reviewTab);
+    await waitFor(() =>
+      expect(listServiceChangeSets).toHaveBeenLastCalledWith('PENDING_REVIEW'),
+    );
+    expect(reviewTab).toHaveAttribute('aria-selected', 'true');
+    expect(reviewTab).toHaveClass('border-cyan-600');
+    expect(setsTab).toHaveAttribute('tabindex', '-1');
+    fireEvent.keyDown(reviewTab, { key: 'ArrowLeft' });
+    await waitFor(() =>
+      expect(setsTab).toHaveAttribute('aria-selected', 'true'),
+    );
+    expect(setsTab).toHaveFocus();
+    expect(reviewTab).toHaveAttribute('aria-selected', 'false');
+  });
+  it('orders dated review changes newest first and leaves undated changes at the end', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      etag: '"1"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        title: 'Order',
+        status: 'DRAFT',
+        tenantId: 'default',
+        createdBy: 'author',
+        permissions: {},
+        stages: [],
+        items: [
+          {
+            type: 'BUSINESS_RULE',
+            key: 'older',
+            action: 'CREATE',
+            changedAt: '2026-01-01T10:00:00Z',
+          },
+          {
+            type: 'BUSINESS_RULE',
+            key: 'missing',
+            action: 'CREATE',
+            changedAt: null,
+          },
+          {
+            type: 'BUSINESS_RULE',
+            key: 'newer',
+            action: 'UPDATE',
+            changedAt: '2026-02-01T18:00:00+08:00',
+          },
+          {
+            type: 'BUSINESS_RULE',
+            key: 'invalid',
+            action: 'CREATE',
+            changedAt: 'not-a-date',
+          },
+        ],
+      },
+    } as never);
+    render(
+      <ServiceChangeSetWorkspace
+        initialId="draft-1"
+        initialSection="review"
+        onBack={vi.fn()}
+      />,
+    );
+    const region = await screen.findByRole('region', {
+      name: 'Review and onboarding changes',
+    });
+    const labels = Array.from(region.querySelectorAll('details > summary')).map(
+      (element) => element.textContent || '',
+    );
+    expect(
+      labels.map((label) =>
+        ['newer', 'older', 'missing', 'invalid'].find((name) =>
+          label.includes(name),
+        ),
+      ),
+    ).toEqual(['newer', 'older', 'missing', 'invalid']);
+    expect(labels[0]).toContain('Drafted');
+    expect(labels[2]).toContain('Change time unavailable');
+    expect(labels[3]).toContain('Change time unavailable');
+  });
+  it('summarizes changes in the onboarding list and handles inaccessible details', async () => {
+    vi.mocked(listServiceChangeSets).mockResolvedValueOnce([
+      {
+        serviceChangeSetId: 'storage',
+        title: 'Storage update',
+        status: 'DRAFT',
+        itemCount: 1,
+        createdBy: 'author',
+        permissions: {},
+      },
+      {
+        serviceChangeSetId: 'larger',
+        title: 'Larger update',
+        status: 'DRAFT',
+        itemCount: 4,
+        createdBy: 'author',
+        permissions: {},
+      },
+      {
+        serviceChangeSetId: 'unavailable',
+        title: 'Restricted update',
+        status: 'DRAFT',
+        itemCount: 1,
+        createdBy: 'author',
+        permissions: {},
+      },
+    ] as never);
+    vi.mocked(getServiceChangeSet)
+      .mockImplementationOnce(
+        async () =>
+          ({
+            data: {
+              serviceChangeSetId: 'storage',
+              items: [
+                {
+                  type: 'STORAGE_BINDING',
+                  key: 'tenant:default:PurchaseOrder',
+                  action: 'CREATE',
+                },
+              ],
+            },
+          }) as never,
+      )
+      .mockImplementationOnce(
+        async () =>
+          ({
+            data: {
+              serviceChangeSetId: 'larger',
+              items: [
+                {
+                  type: 'RESOURCE_CONFIG',
+                  key: 'PurchaseOrder',
+                  action: 'UPDATE',
+                },
+                { type: 'BUSINESS_RULE', key: 'order-rule', action: 'CREATE' },
+                { type: 'EVENT_TRIGGER', key: 'order-event', action: 'DELETE' },
+                { type: 'EMAIL_TEMPLATE', key: 'notice', action: 'CREATE' },
+              ],
+            },
+          }) as never,
+      )
+      .mockRejectedValueOnce(new Error('Forbidden'));
+    render(<ServiceChangeSetWorkspace onBack={vi.fn()} />);
+    const storage = await screen.findByRole('button', {
+      name: /Storage update/,
+    });
+    await waitFor(() =>
+      expect(storage).toHaveTextContent(
+        'Add data source binding: Purchase Order',
+      ),
+    );
+    const larger = screen.getByRole('button', { name: /Larger update/ });
+    expect(larger).toHaveTextContent(
+      'Update resource configuration: Purchase Order',
+    );
+    expect(larger).toHaveTextContent('+1 more');
+    expect(
+      screen.getByRole('button', { name: /Restricted update/ }),
+    ).toHaveTextContent('Changes unavailable');
+    expect(screen.getAllByText('Draft · 1 item')).toHaveLength(2);
+  });
+  it('explains the test-data blocker without internal command names', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      etag: '"1"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        title: 'Order',
+        status: 'DRAFT',
+        tenantId: 'default',
+        createdBy: 'author',
+        permissions: { canEdit: true },
+        items: [],
+        stages: [
+          {
+            stage: 6,
+            status: 'NOT_STARTED',
+            blockers: [
+              'load test data (seed_sandbox or $seed), or skip the stage',
+            ],
+          },
+        ],
+      },
+    } as never);
+    render(
+      <ServiceChangeSetWorkspace
+        initialId="draft-1"
+        initialSection="test-data"
+        onBack={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByText(
+        'Load test data for this onboarding set, or skip this stage.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/seed_sandbox/)).toBeNull();
+  });
+  it('opens the data source for a storage-only change to an existing resource', async () => {
+    vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+      etag: '"1"',
+      data: {
+        serviceChangeSetId: 'draft-1',
+        title: 'Storage change',
+        status: 'DRAFT',
+        tenantId: 'default',
+        createdBy: 'author',
+        permissions: { canEdit: true },
+        items: [
+          {
+            type: 'STORAGE_BINDING',
+            key: 'tenant:default:PurchaseOrder',
+            action: 'CREATE',
+          },
+        ],
+      },
+    } as never);
+    render(<ServiceChangeSetWorkspace initialId="draft-1" onBack={vi.fn()} />);
+    expect(
+      await screen.findByText('Existing resource · Data source change'),
+    ).toBeVisible();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Resources & Configuration' }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Purchase Order.*Data source change/,
+      }),
+    );
+    expect(
+      await screen.findByRole('region', { name: 'PurchaseOrder data source' }),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Data source for PurchaseOrder in draft-1'),
+    ).toBeVisible();
+    expect(
+      screen.queryByText('No resource configurations in this onboarding set.'),
+    ).toBeNull();
+  });
+  it('resolves promoted set names from accessible details when the session is unavailable', async () => {
+    const promotedSession = '97450756-f0ef-4279-bfe5-02d808972db6';
+    const draftSession = 'c35f6ae6-e7ed-4802-ab71-bfdbae0d6dd2';
+    vi.mocked(listServiceChangeSets).mockResolvedValueOnce([
+      {
+        serviceChangeSetId: 'draft-admin',
+        title: `Onboarding session ${draftSession}`,
+        status: 'DRAFT',
+        itemCount: 0,
+        createdBy: 'po-platform-admin',
+        permissions: {},
+      },
+      {
+        serviceChangeSetId: 'promoted',
+        title: `Onboarding session ${promotedSession}`,
+        status: 'PROMOTED',
+        itemCount: 21,
+        createdBy: 'victorchai',
+        permissions: {},
+      },
+    ] as never);
+    vi.mocked(listOnboardingSessions).mockResolvedValueOnce([]);
+    vi.mocked(getOnboardingSession)
+      .mockRejectedValueOnce(new Error('Forbidden'))
+      .mockRejectedValueOnce(new Error('Forbidden'));
+    const getDetails = async (id: string) =>
+      ({
+        etag: '"1"',
+        data: {
+          serviceChangeSetId: id,
+          items:
+            id === 'promoted'
+              ? [
+                  {
+                    type: 'RESOURCE_CONFIG',
+                    key: 'PurchaseOrder',
+                    action: 'CREATE',
+                  },
+                ]
+              : [],
+        },
+      }) as never;
+    vi.mocked(getServiceChangeSet)
+      .mockImplementationOnce(getDetails)
+      .mockImplementationOnce(getDetails);
+    render(<ServiceChangeSetWorkspace onBack={vi.fn()} />);
+    expect(
+      await screen.findByRole('button', {
+        name: /Purchase Order Onboarding Set/,
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /^Onboarding Set Updated/ }),
+    ).toBeVisible();
+    expect(screen.getByText('Promoted · 21 items')).toBeVisible();
+    expect(screen.getByText('Draft · 0 items')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /Purchase Order Onboarding Set/ }),
+    ).toHaveTextContent('Created by victorchai');
+    expect(
+      screen.getByRole('button', { name: /^Onboarding Set Updated/ }),
+    ).toHaveTextContent('Created by po-platform-admin');
+  });
+  it.each([
+    [true, 'Your account can approve this onboarding set.'],
+    [false, 'Your account cannot approve this onboarding set.'],
+    [undefined, 'Approval permission for your account is unavailable.'],
+  ])(
+    'shows current-user review eligibility for %s',
+    async (canApprove, message) => {
+      vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
+        etag: '"1"',
+        data: {
+          serviceChangeSetId: 'draft-1',
+          title: 'Order',
+          status: 'PENDING_REVIEW',
+          tenantId: 'default',
+          createdBy: 'author',
+          permissions: { canApprove },
+          stages: [],
+          items: [],
+        },
+      } as never);
+      render(
+        <ServiceChangeSetWorkspace
+          initialId="draft-1"
+          initialSection="review"
+          onBack={vi.fn()}
+        />,
+      );
+      const eligibility = await screen.findByRole('region', {
+        name: 'Review eligibility',
+      });
+      expect(eligibility).toHaveTextContent(message);
+      if (canApprove === true) {
+        expect(eligibility).not.toHaveTextContent('Contact your administrator');
+      } else {
+        expect(eligibility).toHaveTextContent(
+          'Contact your administrator to find an authorized reviewer.',
+        );
+      }
+      expect(Boolean(screen.queryByRole('button', { name: 'Approve' }))).toBe(
+        canApprove === true,
+      );
+    },
+  );
   it('opens the verified linked AI setup from test data', async () => {
     const onOpenSession = vi.fn();
     vi.mocked(getServiceChangeSet).mockResolvedValueOnce({
@@ -653,25 +1034,15 @@ describe('service change set workspace', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     await waitFor(() => expect(listServiceChangeSets).toHaveBeenCalledTimes(2));
   });
-  it('creates a draft and opens its detail', async () => {
+  it('does not offer onboarding set creation in the list', async () => {
     vi.mocked(listServiceChangeSets).mockResolvedValueOnce([]);
-    vi.mocked(createServiceChangeSet).mockResolvedValueOnce({
-      data: { serviceChangeSetId: 'draft-1' } as never,
-      etag: '"1"',
-    });
     render(<ServiceChangeSetWorkspace onBack={vi.fn()} />);
     await screen.findByText('No onboarding sets.');
-    fireEvent.click(screen.getByRole('button', { name: 'New Onboarding Set' }));
-    fireEvent.change(screen.getByLabelText('Onboarding Set title'), {
-      target: { value: 'New rules' },
-    });
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Create Onboarding Set' }),
-    );
-    await waitFor(() =>
-      expect(createServiceChangeSet).toHaveBeenCalledWith('New rules'),
-    );
-    expect(await screen.findByText('Test change set')).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'New Onboarding Set' }),
+    ).toBeNull();
+    expect(screen.queryByLabelText('Onboarding Set title')).toBeNull();
+    expect(createServiceChangeSet).not.toHaveBeenCalled();
   });
   it('uses the onboarding resource name instead of a session UUID', async () => {
     vi.mocked(listServiceChangeSets).mockResolvedValueOnce([
@@ -923,6 +1294,13 @@ describe('service change set workspace', () => {
     });
     expect(url.getAttribute('rel')).toContain('noopener');
     expect(screen.queryByRole('link', { name: /javascript:/ })).toBeNull();
+    expect(
+      screen.getByText(/Review readiness uses recorded automated test results/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View tests' }));
+    expect(
+      await screen.findByRole('region', { name: 'Sandbox tests' }),
+    ).toBeVisible();
   });
 
   it('lets reviewers open resource configuration in read-only mode', async () => {

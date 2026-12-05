@@ -172,44 +172,6 @@ function Browser({ changeSetId }: SandboxDataBrowserProps) {
                     {group.count} {group.count === 1 ? 'record' : 'records'}
                   </span>
                 </button>
-                {group.truncated && type === group.resourceType && (
-                  <p className="px-2 pb-2 text-sm text-amber-800">
-                    Inventory IDs are limited here; use the pages below to
-                    browse all records.
-                  </p>
-                )}
-                {type === group.resourceType && group.resources.length > 0 && (
-                  <ul className="space-y-1 border-t border-slate-100 bg-slate-50 px-3 py-2">
-                    {group.resources.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex flex-wrap items-center gap-x-2 break-all text-sm"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setResourceId(item.id)}
-                          className="text-cyan-800 underline"
-                        >
-                          {item.id}
-                        </button>
-                        {item.origin && (
-                          <span className="text-slate-600">{item.origin}</span>
-                        )}
-                        {item.lastChange && (
-                          <span className="text-xs text-slate-500">
-                            {[
-                              item.lastChange.action,
-                              item.lastChange.at,
-                              item.lastChange.runId,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </li>
             ))}
           </ul>
@@ -221,12 +183,57 @@ function Browser({ changeSetId }: SandboxDataBrowserProps) {
           className="space-y-2 border-t border-slate-200 pt-3"
         >
           <h3 className="font-semibold">{type} resources</h3>
+          {type === 'WorkflowDefinition' &&
+            (inventory?.resourceTypes
+              .find((group) => group.resourceType === type)
+              ?.resources.some((item) => item.origin === 'COPIED') ||
+              bundle?.entry?.some(
+                (entry) => entry.sandbox?.origin === 'COPIED',
+              )) && (
+              <p className="border-l-4 border-cyan-600 bg-cyan-50 p-3 text-sm text-slate-700">
+                This workflow definition was copied into the sandbox from an
+                existing definition. It is sandbox configuration, not a new
+                production workflow or proof of a proposed change. The copy's
+                origin does not indicate what triggered it.
+              </p>
+            )}
           {pageLoading && <p role="status">Loading resources...</p>}
           {pageError && (
             <p role="alert" className="text-rose-700">
               {pageError}
             </p>
           )}
+          {pageError &&
+          inventory?.resourceTypes.find((group) => group.resourceType === type)
+            ?.resources.length ? (
+            <div className="text-sm">
+              <p>
+                Recorded inventory IDs
+                {inventory.resourceTypes.find(
+                  (group) => group.resourceType === type,
+                )?.truncated
+                  ? ' (partial list)'
+                  : ''}
+                :
+              </p>
+              <ul>
+                {inventory.resourceTypes
+                  .find((group) => group.resourceType === type)
+                  ?.resources.map((item) => (
+                    <li key={item.id} className="break-all">
+                      <button
+                        type="button"
+                        className="text-cyan-800 underline"
+                        onClick={() => setResourceId(item.id)}
+                      >
+                        {item.id}
+                      </button>
+                      {item.origin && ` · ${item.origin}`}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ) : null}
           {bundle && (
             <>
               {(bundle.entry || []).length === 0 && (

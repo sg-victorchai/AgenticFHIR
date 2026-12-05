@@ -23,11 +23,15 @@ export default function DataSourcePanel({
   readOnly?: boolean;
 }) {
   const [setting, setSetting] = useState<DataSourceSetting | null>(null);
+  const [liveSchema, setLiveSchema] = useState<string | null>(null);
   const [sources, setSources] = useState<DataSource[]>([]);
   const [provider, setProvider] = useState('');
+  const [schema, setSchema] = useState('');
+  const [schemaChanged, setSchemaChanged] = useState(false);
   const [scope, setScope] = useState<'TENANT' | 'ALL_TENANTS'>('TENANT');
   const [result, setResult] = useState<DataSourceTestResult | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [platformAccess, setPlatformAccess] = useState(canWriteAllTenants);
@@ -51,6 +55,7 @@ export default function DataSourcePanel({
   useEffect(() => {
     let active = true;
     setSetting(null);
+    setLiveSchema(null);
     setError('');
     void Promise.all([
       getDataSource(resourceType, changeSetId),
@@ -59,8 +64,23 @@ export default function DataSourcePanel({
       .then(([value, available]) => {
         if (!active) return;
         setSetting(value);
+        if (changeSetId && value.status === 'DRAFT') {
+          void getDataSource(resourceType)
+            .then((live) => {
+              if (active) setLiveSchema(live.schema?.name || null);
+            })
+            .catch(() => undefined);
+        }
         setSources(available);
         setProvider(value.kind === 'REGISTERED' ? value.providerId || '' : '');
+        setSchema(
+          value.schema?.name ||
+            value.availableSchemas?.find(
+              (option) => option.name === 'operationdata',
+            )?.name ||
+            '',
+        );
+        setSchemaChanged(false);
       })
       .catch((failure: unknown) => {
         if (active)
@@ -95,17 +115,34 @@ export default function DataSourcePanel({
     if (!changeSetId) return;
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       await saveDataSource(resourceType, changeSetId, {
         appliesTo: scope,
         kind: provider ? 'REGISTERED' : 'INTERNAL',
         ...(provider ? { providerId: provider } : {}),
+        ...(schema &&
+        (schemaChanged || setting?.status === 'DRAFT' || !setting?.schema?.name)
+          ? {
+              schema: {
+                name: schema,
+                type: !schemaChanged
+                  ? setting?.schema?.type || 'shared'
+                  : 'shared',
+              },
+            }
+          : {}),
       });
+      setNotice(
+        'Data source saved to the onboarding set. It is not live until promotion.',
+      );
       setReload((value) => value + 1);
     } catch (failure) {
       setError(
         failure instanceof Error
-          ? failure.message
+          ? /409\s+CONFLICT/i.test(failure.message)
+            ? `${failure.message} Open the existing onboarding set to continue this change.`
+            : failure.message
           : 'Unable to save the data source.',
       );
     } finally {
@@ -123,6 +160,14 @@ export default function DataSourcePanel({
           {error}
         </p>
       )}
+      {notice && (
+        <p
+          role="status"
+          className="border-l-4 border-cyan-600 bg-cyan-50 p-3 text-cyan-900"
+        >
+          {notice}
+        </p>
+      )}
       {!setting && !error && <p role="status">Loading data source...</p>}
       {setting && (
         <>
@@ -136,7 +181,25 @@ export default function DataSourcePanel({
               {setting.status} · {setting.scope.replace(/_/g, ' ')}
             </span>
           </div>
-          {setting.schema?.name && <p>Schema: {setting.schema.name}</p>}
+          <div className="flex flex-wrap items-center gap-3">
+            {setting.schema?.name && <p>Schema: {setting.schema.name}</p>}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runTest()}
+              className="rounded border border-slate-300 px-3 py-2 disabled:opacity-50"
+            >
+              Test connection
+            </button>
+          </div>
+          {liveSchema &&
+            setting.schema?.name &&
+            liveSchema !== setting.schema.name && (
+              <p>
+                Live schema: {liveSchema} · Proposed schema:{' '}
+                {setting.schema.name}
+              </p>
+            )}
           {setting.mapping && (
             <p>
               Mapping: {setting.mapping.status || 'Unknown'} ·{' '}
@@ -175,6 +238,37 @@ export default function DataSourcePanel({
                     ))}
                 </select>
               </label>
+              {!!setting.availableSchemas?.length && (
+                <label className="grid gap-1">
+                  Schema
+                  <select
+                    value={schema}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setSchema(event.target.value);
+                      setSchemaChanged(true);
+                    }}
+                    className="rounded border border-slate-300 p-2"
+                  >
+                    <option value="" disabled>
+                      Select schema
+                    </option>
+                    {setting.schema?.name &&
+                      !setting.availableSchemas.some(
+                        (option) => option.name === setting.schema?.name,
+                      ) && (
+                        <option value={setting.schema.name}>
+                          {setting.schema.name} (current)
+                        </option>
+                      )}
+                    {setting.availableSchemas.map((option) => (
+                      <option key={option.name} value={option.name}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="grid gap-1">
                 Applies to
                 <select
@@ -206,19 +300,18 @@ export default function DataSourcePanel({
               sandbox does not undo them.
             </p>
           )}
+          {changeSetId && !readOnly && (
+            <p className="text-xs text-slate-600">
+              Changing the schema does not confirm that existing production
+              records have been migrated. Review storage impact and migration
+              requirements before promotion.
+            </p>
+          )}
           {setting.providerId && (
             <p>
               Requests: <code>x-api-repository: {setting.providerId}</code>
             </p>
           )}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void runTest()}
-            className="rounded border border-slate-300 px-3 py-2 disabled:opacity-50"
-          >
-            Test connection
-          </button>
           {result && (
             <div role="status">
               <p>

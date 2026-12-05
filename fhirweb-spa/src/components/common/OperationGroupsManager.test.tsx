@@ -14,6 +14,7 @@ import {
   createOperationGroup,
   deactivateOperationGroup,
   listOperationGroupMembers,
+  listOperationGroupUserNames,
   listOperationGroups,
   removeOperationGroupMember,
   updateOperationGroup,
@@ -24,6 +25,7 @@ vi.mock('../../services/configuredAssetsService', () => ({
   createOperationGroup: vi.fn(),
   deactivateOperationGroup: vi.fn(),
   listOperationGroupMembers: vi.fn(),
+  listOperationGroupUserNames: vi.fn().mockResolvedValue({}),
   listOperationGroups: vi.fn(),
   removeOperationGroupMember: vi.fn(),
   updateOperationGroup: vi.fn(),
@@ -41,6 +43,51 @@ afterEach(() => {
 });
 
 describe('OperationGroupsManager', () => {
+  it('displays usernames and retains the member ID for revocation', async () => {
+    vi.mocked(listOperationGroups).mockResolvedValue([
+      { groupCode: 'tech', displayName: 'Technical reviewers', active: true },
+    ]);
+    vi.mocked(listOperationGroupMembers).mockResolvedValue([
+      { groupCode: 'tech', userId: 'uuid-1' },
+    ]);
+    vi.mocked(listOperationGroupUserNames).mockResolvedValueOnce({
+      'uuid-1': 'po-tech-lead',
+    });
+    vi.mocked(removeOperationGroupMember).mockResolvedValue(undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<OperationGroupsManager />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage members' }),
+    );
+    expect(await screen.findByText(/po-tech-lead/)).toHaveTextContent(
+      'ID: uuid-1',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    await waitFor(() =>
+      expect(removeOperationGroupMember).toHaveBeenCalledWith('tech', 'uuid-1'),
+    );
+  });
+  it('keeps member IDs visible if the user directory is unavailable', async () => {
+    vi.mocked(listOperationGroups).mockResolvedValue([
+      { groupCode: 'tech', displayName: 'Technical reviewers', active: true },
+    ]);
+    vi.mocked(listOperationGroupMembers).mockResolvedValue([
+      { groupCode: 'tech', userId: 'uuid-1' },
+    ]);
+    vi.mocked(listOperationGroupUserNames).mockRejectedValueOnce(
+      new Error('Forbidden'),
+    );
+    render(<OperationGroupsManager />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage members' }),
+    );
+    expect(
+      await screen.findByText(
+        'Usernames are unavailable; user IDs are shown instead.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('uuid-1')).toBeVisible();
+  });
   it('creates tenant operation groups and manages member lifecycle', async () => {
     vi.mocked(getOidcUser).mockResolvedValue({
       access_token: 'author-token',

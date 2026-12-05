@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getAuthenticatedHeaders } from './auth/oidc';
 import {
   getAssetBusinessRules,
+  saveDataSource,
   getConfiguredAsset,
   getConfiguredAssetWorkflow,
   assignConfiguredAssetWorkflow,
@@ -21,6 +22,7 @@ import {
   listOperationGroups,
   createOperationGroup,
   listOperationGroupMembers,
+  listOperationGroupUserNames,
   addOperationGroupMember,
   removeOperationGroupMember,
   previewEventTrigger,
@@ -42,6 +44,63 @@ afterEach(() => {
 });
 
 describe('configured asset API', () => {
+  it('sends the selected schema in the sandbox data-source update', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response('{}'),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await saveDataSource('PurchaseOrder', 'draft-1', {
+      appliesTo: 'TENANT',
+      kind: 'INTERNAL',
+      schema: { name: 'operationdata', type: 'shared' },
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining(
+        '/api/admin/data-assets/PurchaseOrder/data-source',
+      ),
+      expect.objectContaining({
+        method: 'PUT',
+        headers: expect.objectContaining({ 'X-Sandbox-ID': 'draft-1' }),
+        body: JSON.stringify({
+          appliesTo: 'TENANT',
+          kind: 'INTERNAL',
+          schema: { name: 'operationdata', type: 'shared' },
+        }),
+      }),
+    );
+  });
+  it('looks up member usernames across all user-directory pages', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            content: [{ id: 'one', username: 'po-tech-lead' }],
+            last: false,
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            content: [{ id: 'two', username: 'po-tech-reviewer' }],
+            last: true,
+          }),
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await listOperationGroupUserNames()).toEqual({
+      one: 'po-tech-lead',
+      two: 'po-tech-reviewer',
+    });
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      '/api/admin/users?page=0&size=100',
+    );
+    expect(String(fetchMock.mock.calls[1][0])).toContain(
+      '/api/admin/users?page=1&size=100',
+    );
+  });
   it('scopes all sandbox approval requests without scoping identity lookups or live requests', async () => {
     const fetchMock = vi.fn(
       async (url: RequestInfo | URL, _init?: RequestInit) => {
