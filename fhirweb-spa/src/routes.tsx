@@ -37,6 +37,7 @@ import { isSMARTContext } from './services/fhir/smartClient';
 import AgentBuilderPage from './pages/AgentBuilderPage';
 import InformationPage from './pages/InformationPage';
 import DataAssetsPage from './pages/DataAssetsPage';
+import WorkflowApprovalsPage from './pages/WorkflowApprovalsPage';
 
 export const AgentBuilderRoute: React.FC<{ children?: React.ReactNode }> = ({
   children,
@@ -46,6 +47,22 @@ export const AgentBuilderRoute: React.FC<{ children?: React.ReactNode }> = ({
   );
   return isAuthenticated && hasRealmRole(token, 'agentbuilder') ? (
     <>{children ?? <AgentBuilderPage />}</>
+  ) : (
+    <Navigate to="/" replace />
+  );
+};
+
+export const DataAssetsRoute: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const { isAuthenticated, token } = useSelector(
+    (state: RootState) => state.auth,
+  );
+  return isAuthenticated &&
+    ['agentbuilder', 'tenant-admin', 'admin'].some((role) =>
+      hasRealmRole(token, role),
+    ) ? (
+    <>{children}</>
   ) : (
     <Navigate to="/" replace />
   );
@@ -95,11 +112,21 @@ const AppRoutes: React.FC = () => {
           {/* Shared */}
           <Route path="/queue" element={<PatientQueuePage />} />
           <Route
+            path="/my-approvals"
+            element={
+              isAuthenticated ? (
+                <WorkflowApprovalsPage />
+              ) : (
+                <Navigate to="/login" replace />
+              )
+            }
+          />
+          <Route
             path="/data-assets"
             element={
-              <AgentBuilderRoute>
+              <DataAssetsRoute>
                 <DataAssetsPage />
-              </AgentBuilderRoute>
+              </DataAssetsRoute>
             }
           />
           <Route path="/agent-builder" element={<AgentBuilderRoute />} />

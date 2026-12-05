@@ -14,6 +14,11 @@ const Header: React.FC = () => {
   );
   const canUseAgentBuilder =
     isAuthenticated && hasRealmRole(token, 'agentbuilder');
+  const canUseDataAssets =
+    isAuthenticated &&
+    ['agentbuilder', 'tenant-admin', 'admin'].some((role) =>
+      hasRealmRole(token, role),
+    );
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
@@ -53,13 +58,13 @@ const Header: React.FC = () => {
                   Home
                 </Link>
               </li>
-              {canUseAgentBuilder && (
+              {canUseDataAssets && (
                 <li>
                   <Link
                     to="/data-assets"
                     className="hover:text-blue-200 transition-colors"
                   >
-                    Data Foundry Service
+                    Service Marketplace
                   </Link>
                 </li>
               )}
@@ -111,6 +116,13 @@ const Header: React.FC = () => {
                           className="block px-4 py-2 text-sm text-white hover:bg-blue-800"
                         >
                           Events
+                        </Link>
+                        <Link
+                          to="/my-approvals"
+                          onClick={() => setMoreMenuOpen(false)}
+                          className="block px-4 py-2 text-sm text-white hover:bg-blue-800"
+                        >
+                          My Approvals
                         </Link>
                         <Link
                           to="/webhooks"
@@ -171,13 +183,13 @@ const Header: React.FC = () => {
                     >
                       Home
                     </Link>
-                    {canUseAgentBuilder && (
+                    {canUseDataAssets && (
                       <Link
                         to="/data-assets"
                         onClick={() => setMenuOpen(false)}
                         className="px-4 py-2 text-white hover:bg-blue-800 transition-colors"
                       >
-                        Data Foundry Service
+                        Service Marketplace
                       </Link>
                     )}
                     {canUseAgentBuilder && (
@@ -230,6 +242,16 @@ const Header: React.FC = () => {
                               className="block px-6 py-2 text-sm text-white hover:bg-blue-800"
                             >
                               Events
+                            </Link>
+                            <Link
+                              to="/my-approvals"
+                              onClick={() => {
+                                setMenuOpen(false);
+                                setMoreMenuOpen(false);
+                              }}
+                              className="block px-6 py-2 text-sm text-white hover:bg-blue-800"
+                            >
+                              My Approvals
                             </Link>
                             <Link
                               to="/webhooks"

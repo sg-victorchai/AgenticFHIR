@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -24,12 +25,46 @@ import {
 } from '../../services/configuredAssetsService';
 import { getOidcUser, hasRealmRole } from '../../services/auth/oidc';
 
+vi.mock('./ServiceChangeSetWorkspace', () => ({
+  default: ({
+    onSelect,
+    onBack,
+    initialSection,
+  }: {
+    onSelect: (id: string) => void;
+    onBack: () => void;
+    initialSection?: string;
+  }) => (
+    <>
+      <button
+        type="button"
+        onClick={() => onSelect('draft-set-1')}
+        data-section={initialSection}
+      >
+        Select onboarding set
+      </button>
+      <button type="button" onClick={onBack}>
+        Back to Service Assets
+      </button>
+    </>
+  ),
+}));
+
 vi.mock('../../services/configuredAssetsService', () => ({
   abandonOnboardingSession: vi.fn(),
   listConfiguredAssets: vi.fn(),
   getConfiguredAsset: vi.fn(),
   getAssetBusinessRules: vi.fn(),
   getConfiguredAssetWorkflow: vi.fn(),
+  getDataSource: vi.fn().mockResolvedValue({
+    kind: 'INTERNAL',
+    scope: 'INTERNAL',
+    status: 'LIVE',
+    schema: { name: 'fhir' },
+  }),
+  listDataSources: vi.fn().mockResolvedValue([]),
+  saveDataSource: vi.fn(),
+  testDataSource: vi.fn(),
   assignConfiguredAssetWorkflow: vi.fn(),
   removeConfiguredAssetWorkflow: vi.fn(),
   listWorkflowDefinitions: vi.fn(),
@@ -416,12 +451,58 @@ afterEach(() => {
 });
 
 describe('configured assets catalog', () => {
+  it('explains service configuration concepts without showing the Interactions profile URL', async () => {
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(await screen.findByText('Encounter'));
+    expect(
+      await screen.findByText(/Workflows define a resource's lifecycle/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Business rules validate data/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Event triggers respond to resource events/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('http://hl7.org/fhir/StructureDefinition/Encounter'),
+    ).toBeNull();
+  });
+  it('does not offer New draft asset when returning with an active onboarding set', async () => {
+    vi.mocked(createOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'new-onboarding-session',
+      status: 'IN_PROGRESS',
+      serviceChangeSetId: 'draft-set-1',
+    });
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open change set' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Back to Service Assets' }),
+    );
+    expect(
+      await screen.findByText(/Editing in an onboarding set/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'New draft asset' }),
+    ).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Start New Setup' }),
+    ).toBeInTheDocument();
+  });
   it('hides asset authoring entry points for users without an authoring role', async () => {
     vi.mocked(hasRealmRole).mockReturnValue(false);
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    expect(screen.queryByRole('button', { name: '+ New Asset' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'My Sessions' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Start New Setup' }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'View Existing Setups' }),
+    ).toBeNull();
     fireEvent.click(
       screen.getByRole('button', { name: 'View Encounter configuration' }),
     );
@@ -438,17 +519,93 @@ describe('configured assets catalog', () => {
     );
     render(<ConfiguredAssetsCatalog />);
     expect(
-      await screen.findByRole('button', { name: '+ New Asset' }),
+      await screen.findByRole('button', { name: 'Start New Setup' }),
     ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'My Sessions' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Manage Onboarding Sets' }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim())
+        .filter((label) =>
+          [
+            'View Existing Setups',
+            'Start New Setup',
+            'Manage Onboarding Sets',
+          ].includes(label || ''),
+        ),
+    ).toEqual([
+      'View Existing Setups',
+      'Start New Setup',
+      'Manage Onboarding Sets',
+    ]);
+  });
+
+  it('shows only sandbox draft resources from the selected onboarding set', async () => {
+    const draftPurchaseOrder = {
+      ...encounter,
+      resourceType: 'PurchaseOrder',
+      status: 'DRAFT' as const,
+      serviceChangeSetId: 'draft-set-1',
+      authoringSource: 'portal',
+      businessRuleCount: 0,
+      workflowName: null,
+    };
+    const draftReceipt = {
+      ...draftPurchaseOrder,
+      resourceType: 'PurchaseOrderReceipt',
+    };
+    vi.mocked(listConfiguredAssets).mockImplementation((changeSetId) =>
+      Promise.resolve(
+        changeSetId ? [draftPurchaseOrder, draftReceipt] : [encounter],
+      ),
+    );
+    render(<ConfiguredAssetsCatalog />);
+    await screen.findByRole('button', { name: 'View Encounter configuration' });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Manage Onboarding Sets' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Select onboarding set' }),
+    );
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Draft resources in this onboarding set',
+      }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole('button', {
+        name: 'View PurchaseOrder configuration',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: 'View PurchaseOrderReceipt configuration',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'View Encounter configuration' }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'New draft asset' }),
+    ).toBeNull();
+    expect(screen.getByText('2 draft resources')).toBeTruthy();
+    expect(listConfiguredAssets).toHaveBeenLastCalledWith('draft-set-1');
   });
 
   it('returns from session history to the asset list using the prominent back action', async () => {
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    );
     const backButton = await screen.findByRole('button', {
-      name: 'Back to Asset List',
+      name: 'Back to Service Assets',
     });
     expect(backButton.className).toContain('bg-cyan-50');
     fireEvent.click(backButton);
@@ -471,18 +628,20 @@ describe('configured assets catalog', () => {
     ]);
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    );
 
     const card = await screen.findByRole('article');
     expect(card.textContent).toContain('ClaimRequest');
-    expect(card.textContent).toContain('1/4');
+    expect(card.textContent).toContain('Last reported: Model');
     expect(card.textContent).toContain('In progress');
     expect(within(card).getByRole('button', { name: 'Resume' })).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Abandon' })).toBeTruthy();
     expect(card.parentElement?.className).toContain('sm:hidden');
   });
 
-  it('shows the inferred entity name for unnamed phase-one history summaries', async () => {
+  it('does not infer an unrecorded primary entity or refresh the session on listing', async () => {
     vi.mocked(listOnboardingSessions).mockResolvedValue([
       {
         sessionId: 'business-application-session',
@@ -498,18 +657,209 @@ describe('configured assets catalog', () => {
     });
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    );
 
-    expect((await screen.findAllByText('BusinessApplication')).length).toBe(2);
-    expect(screen.queryByText('Untitled')).toBeNull();
-    expect(getOnboardingSession).toHaveBeenCalledWith(
+    expect((await screen.findAllByText('Not recorded')).length).toBeGreaterThan(
+      0,
+    );
+    expect(getOnboardingSession).not.toHaveBeenCalledWith(
       'business-application-session',
     );
   });
 
-  it('creates a new asset session only after the first message is submitted', async () => {
+  it('does not show historical tool progress when resuming a session', async () => {
+    vi.mocked(listOnboardingSessions).mockResolvedValueOnce([
+      { sessionId: 'purchase-session', status: 'IN_PROGRESS' },
+    ]);
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'purchase-session',
+      status: 'IN_PROGRESS',
+      entityName: 'PurchaseOrder',
+      lastToolError: {
+        error: 'validation',
+        fieldPath: 'quantityOrdered.value',
+        expectedType: 'number',
+        actualValue: '100',
+      },
+    } as never);
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(await screen.findByRole('button', { name: '+ New Asset' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'Resume' }))[0],
+    );
+    await screen.findByText('Configuring PurchaseOrder');
+    expect(
+      screen.queryByRole('region', { name: 'Saved tool progress' }),
+    ).toBeNull();
+  });
+
+  it('resumes structured conversation text without rendering tool calls', async () => {
+    vi.mocked(listOnboardingSessions).mockResolvedValueOnce([
+      { sessionId: 'purchase-session', status: 'IN_PROGRESS' },
+    ]);
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'purchase-session',
+      status: 'IN_PROGRESS',
+      conversation: [
+        { role: 'user', content: 'Update the order' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'Checking the order.' },
+            { type: 'tool_use', name: 'internal_tool' },
+          ],
+        },
+      ],
+    } as never);
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'Resume' }))[0],
+    );
+    expect(await screen.findByText('Checking the order.')).toBeInTheDocument();
+    expect(screen.queryByText(/internal_tool/)).toBeNull();
+  });
+
+  it('shows reported stage statuses instead of highlighting the first incomplete phase', async () => {
+    vi.mocked(listOnboardingSessions).mockResolvedValue([
+      { sessionId: 'purchase-session', status: 'IN_PROGRESS', currentPhase: 1 },
+    ]);
+    vi.mocked(getOnboardingSession).mockResolvedValue({
+      sessionId: 'purchase-session',
+      status: 'IN_PROGRESS',
+      currentPhase: 1,
+      serviceChangeSetId: 'draft-set-1',
+      conversation: [
+        { role: 'assistant', content: 'Reviewing business logic and tests.' },
+      ],
+      stages: [
+        { stage: 1, name: 'Model', status: 'NOT_STARTED' },
+        { stage: 4, name: 'Business logic', status: 'IN_PROGRESS' },
+        { stage: 6, name: 'Test data', status: 'DONE' },
+        { stage: 7, name: 'Test', status: 'STALE' },
+      ],
+    });
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    const resumes = await screen.findAllByRole('button', { name: 'Resume' });
+    fireEvent.click(resumes[0]);
+    const navigation = await screen.findByRole('navigation', {
+      name: 'Onboarding phases',
+    });
+    const model = within(navigation)
+      .getByText('Model', { exact: true })
+      .closest('button')!;
+    const logic = within(navigation)
+      .getByText('Logic', { exact: true })
+      .closest('button')!;
+    const testData = within(navigation)
+      .getByText('Test Data', { exact: true })
+      .closest('button')!;
+    const test = within(navigation)
+      .getByText('Test', { exact: true })
+      .closest('button')!;
+    expect(model).toHaveTextContent('Not started');
+    expect(model.querySelector('.bg-cyan-800')).toBeNull();
+    expect(logic).toHaveTextContent('In progress');
+    expect(logic.querySelector('.bg-cyan-800')).not.toBeNull();
+    expect(testData).toHaveTextContent('Complete');
+    expect(test).toHaveTextContent('Stale');
+    expect(
+      within(navigation).getByText('APIs', { exact: true }).closest('button'),
+    ).toHaveTextContent('Unavailable');
+  });
+
+  it('shows explicitly completed model and API phases without hiding recorded stages', async () => {
+    vi.mocked(listOnboardingSessions).mockResolvedValue([
+      { sessionId: 'purchase-session', status: 'IN_PROGRESS' },
+    ]);
+    vi.mocked(getOnboardingSession).mockResolvedValue({
+      sessionId: 'purchase-session',
+      status: 'IN_PROGRESS',
+      serviceChangeSetId: 'draft-set-1',
+      phaseStatus: {
+        '1': 'complete',
+        '2': 'completed',
+        '3': 'done',
+        '7': 'done',
+      },
+      stages: [
+        { stage: 1, name: 'Model', status: 'NOT_STARTED' },
+        { stage: 2, name: 'APIs', status: 'NOT_STARTED' },
+        { stage: 3, name: 'Data sources', status: 'SKIPPED' },
+        { stage: 7, name: 'Test', status: 'STALE' },
+      ],
+    });
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'Resume' }))[0],
+    );
+    const navigation = await screen.findByRole('navigation', {
+      name: 'Onboarding phases',
+    });
+    await vi.waitFor(() => {
+      for (const label of ['Model', 'APIs']) {
+        const button = within(navigation)
+          .getByText(label, { exact: true })
+          .closest('button')!;
+        expect(button).toHaveTextContent('AI phase complete');
+        expect(button).toHaveAttribute(
+          'title',
+          'AI phase: Complete · NOT_STARTED',
+        );
+      }
+    });
+    expect(
+      within(navigation).getByText('Data Sources').closest('button'),
+    ).toHaveTextContent('Skipped');
+    expect(
+      within(navigation).getByText('Test', { exact: true }).closest('button'),
+    ).toHaveTextContent('Stale');
+  });
+
+  it.each([
+    ['Test Data', 'test-data'],
+    ['Test', 'tests'],
+    ['Review & Promote', 'review'],
+  ])('opens %s in the matching change-set section', async (stage, section) => {
+    vi.mocked(createOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'new-onboarding-session',
+      status: 'IN_PROGRESS',
+      serviceChangeSetId: 'draft-set-1',
+    });
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    const navigation = await screen.findByRole('navigation', {
+      name: 'Onboarding phases',
+    });
+    const stageButton = within(navigation)
+      .getByText(stage, { exact: true })
+      .closest('button')!;
+    await vi.waitFor(() => expect(stageButton).toBeEnabled());
+    fireEvent.click(stageButton);
+    expect(
+      await screen.findByRole('button', { name: 'Select onboarding set' }),
+    ).toHaveAttribute('data-section', section);
+  });
+
+  it('creates a new asset session on entering AI-assisted setup', async () => {
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
     expect(
       await screen.findByRole('heading', { name: 'AI-assisted Setup' }),
     ).toBeTruthy();
@@ -517,7 +867,9 @@ describe('configured assets catalog', () => {
       name: 'Onboarding phases',
     });
     expect(within(phaseStepper).getByText('Data Sources')).toBeTruthy();
-    expect(createOnboardingSession).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(createOnboardingSession).toHaveBeenCalledOnce(),
+    );
     const resizeHandle = screen.getByRole('separator', {
       name: 'Resize message input',
     });
@@ -532,7 +884,7 @@ describe('configured assets catalog', () => {
       target: { value: 'Create a ClaimRequest asset' },
     });
     fireEvent.keyDown(messageInput, { key: 'Enter', code: 'Enter' });
-    expect(createOnboardingSession).not.toHaveBeenCalled();
+    expect(createOnboardingSession).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
     await vi.waitFor(() => {
@@ -544,6 +896,253 @@ describe('configured assets catalog', () => {
         expect.any(AbortSignal),
       );
     });
+  });
+
+  it('preserves each assistant message in an onboarding turn', async () => {
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      async (_sessionId, _message, onEvent) => {
+        onEvent({ type: 'token', data: 'Checking the resource definitions.' });
+        onEvent({ type: 'token', data: 'Updating the search parameters.' });
+        onEvent({ type: 'token', data: 'The changes are partially complete.' });
+        onEvent({ type: 'done', data: '' });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(
+      await screen.findByText('The changes are partially complete.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Checking the resource definitions.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Updating the search parameters.'),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    'Session timed out after 600 seconds.',
+    'Session reached max turns (200).',
+  ])('warns when the server ends a turn with %s', async (outcome) => {
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      async (_sessionId, _message, onEvent) => {
+        onEvent({ type: 'token', data: 'Checking the order.' });
+        onEvent({ type: 'token', data: outcome });
+        onEvent({ type: 'done', data: '' });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The AI turn ended before completion',
+    );
+    expect(screen.getByText(outcome)).toBeInTheDocument();
+    expect(screen.getByText('Checking the order.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Refresh session' }),
+    ).toBeInTheDocument();
+    expect(sendOnboardingMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['timed_out', 'timed out before completion'],
+    ['max_turns', 'maximum number of steps before completion'],
+    ['unexpected', 'outcome is unrecognized'],
+  ])('shows the %s turn outcome as incomplete', async (outcome, warning) => {
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      async (_sessionId, _message, onEvent) => {
+        onEvent({ type: 'token', data: 'Checking the order.' });
+        onEvent({ type: 'done', data: outcome });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(warning);
+    expect(screen.getByText('Checking the order.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Refresh session' }),
+    ).toBeInTheDocument();
+    expect(sendOnboardingMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides historical tool progress after a completed turn', async () => {
+    vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+      sessionId: 'new-onboarding-session',
+      status: 'IN_PROGRESS',
+      entityName: 'PurchaseOrder',
+      lastToolSuccess: 'update_resource',
+      lastToolError: 'quantityOrdered.value must be numeric',
+    });
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      async (_sessionId, _message, onEvent) => {
+        onEvent({ type: 'done', data: 'completed' });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Configuring PurchaseOrder');
+    expect(
+      screen.queryByRole('region', { name: 'Saved tool progress' }),
+    ).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('recovers a stalled turn without automatically resending the request', async () => {
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      (_sessionId, _message, onEvent, signal) => {
+        onEvent({ type: 'token', data: 'Checking the order.' });
+        return new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          );
+        });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45001);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The AI connection stopped responding',
+      );
+      expect(screen.getByText('Checking the order.')).toBeInTheDocument();
+      expect(sendOnboardingMessage).toHaveBeenCalledTimes(1);
+      vi.mocked(getOnboardingSession).mockResolvedValueOnce({
+        sessionId: 'new-onboarding-session',
+        status: 'IN_PROGRESS',
+        currentPhase: 1,
+        lastToolSuccess: 'update_resource',
+        lastToolError: 'Validation failed',
+        conversation: [
+          { role: 'user', content: 'Update the order' },
+          { role: 'assistant', content: 'Saved final response.' },
+        ],
+      });
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Refresh session' }),
+        );
+      });
+      expect(screen.getByText('Checking the order.')).toBeInTheDocument();
+      expect(screen.getByText('Saved final response.')).toBeInTheDocument();
+      expect(
+        screen.getByRole('region', { name: 'Saved tool progress' }),
+      ).toHaveTextContent('Last tool error: Validation failed');
+      expect(sendOnboardingMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps waiting while the message stream receives heartbeats', async () => {
+    let emit: ((event: { type: string; data: string }) => void) | undefined;
+    let finish: (() => void) | undefined;
+    vi.mocked(sendOnboardingMessage).mockImplementation(
+      (_sessionId, _message, onEvent) => {
+        emit = onEvent;
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      },
+    );
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'Type your message' }),
+      { target: { value: 'Update the order' } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
+    );
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+        emit?.({ type: 'ping', data: '' });
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(
+        screen.getByRole('status', { name: 'AI is thinking' }),
+      ).toBeInTheDocument();
+      await act(async () => {
+        emit?.({ type: 'done', data: '' });
+        finish?.();
+      });
+      expect(
+        screen.queryByRole('status', { name: 'AI is thinking' }),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('formats assistant Markdown and hides internal tool call/results', async () => {
@@ -564,18 +1163,33 @@ describe('configured assets catalog', () => {
         });
         onEvent({
           type: 'token',
+          data: '[{"id":"tooluse_123","name":"list_resource_types","input":{}}]',
+        });
+        onEvent({
+          type: 'token',
+          data: '[tooluse_123] Internal result',
+        });
+        onEvent({
+          type: 'token',
           data: '## Phase 1: Model\n\n- **Entity:** BusinessApplication\n- **Status:** Ready',
         });
         onEvent({ type: 'done', data: '' });
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(await screen.findByRole('button', { name: '+ New Asset' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start New Setup' }),
+    );
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       {
         target: { value: 'Create a BusinessApplication resource' },
       },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Send message' }),
+      ).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
@@ -585,6 +1199,7 @@ describe('configured assets catalog', () => {
     expect(screen.getByText('Entity:')).toBeTruthy();
     expect(screen.getByText('Status:')).toBeTruthy();
     expect(screen.queryByText(/call_123|AbacPolicy, AdverseEvent/)).toBeNull();
+    expect(screen.queryByText(/tooluse_123|Internal result/)).toBeNull();
   });
 
   it('requires typed session-name confirmation before abandoning a session', async () => {
@@ -598,7 +1213,9 @@ describe('configured assets catalog', () => {
     ]);
     render(<ConfiguredAssetsCatalog />);
     await screen.findByRole('button', { name: 'View Encounter configuration' });
-    fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Existing Setups' }),
+    );
     fireEvent.click(
       (await screen.findAllByRole('button', { name: 'Abandon' }))[0],
     );
@@ -625,7 +1242,7 @@ describe('configured assets catalog', () => {
     );
   });
 
-  it('verifies a workflow definition and assigns it from an unassigned asset', async () => {
+  it('requires a change set before assigning a workflow', async () => {
     vi.mocked(hasRealmRole).mockImplementation(
       (_token, role) => role === 'agentbuilder',
     );
@@ -664,15 +1281,15 @@ describe('configured assets catalog', () => {
       await within(dialog).findByText(/Verified identifier: patient-visit/),
     ).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await vi.waitFor(() =>
-      expect(assignConfiguredAssetWorkflow).toHaveBeenCalledWith(
-        'Patient',
-        'patient-visit',
+    expect(
+      await within(dialog).findByText(
+        'Choose an onboarding set before assigning a workflow.',
       ),
-    );
+    ).toBeTruthy();
+    expect(assignConfiguredAssetWorkflow).not.toHaveBeenCalled();
   });
 
-  it('opens the add-rule form directly from the asset detail section', async () => {
+  it('requires a change set before opening the add-rule form', async () => {
     render(<ConfiguredAssetsCatalog />);
     fireEvent.click(
       await screen.findByRole('button', {
@@ -682,8 +1299,11 @@ describe('configured assets catalog', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Add Rule$/ }));
 
     expect(
-      await screen.findByRole('form', { name: 'Add business rule' }),
+      await screen.findByText(/Choose an editable onboarding set/),
     ).toBeTruthy();
+    expect(
+      screen.queryByRole('form', { name: 'Add business rule' }),
+    ).toBeNull();
   });
 
   it('opens workflow AI authoring directly from asset detail', async () => {
@@ -766,11 +1386,11 @@ describe('configured assets catalog', () => {
       }),
     ).toBeTruthy();
     const dataAssetsIntro = screen.getByText(
-      /Data Foundry provides a governed foundation/,
+      /Service assets help you organize and manage trusted application services/,
     );
     expect(dataAssetsIntro).toBeTruthy();
     expect(dataAssetsIntro.textContent).toContain(
-      'The platform normalizes terminology to create a semantic ontology layer',
+      'help applications and AI agents understand and use data consistently',
     );
     expect(screen.getByText('Disabled')).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox'), {
@@ -783,7 +1403,9 @@ describe('configured assets catalog', () => {
       screen.getByRole('button', { name: 'View Encounter configuration' }),
     );
     expect(
-      screen.queryByText(/Data Foundry provides a governed foundation/),
+      screen.queryByText(
+        /Service assets help you organize and manage trusted application services/,
+      ),
     ).toBeNull();
     expect(await screen.findByText('Embedding model: bge-m3')).toBeTruthy();
     expect(screen.queryByText('incorrect-stage')).toBeNull();
@@ -908,9 +1530,10 @@ describe('configured assets catalog', () => {
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows[1].textContent).toContain('workflow-bootstrap');
     expect(rows[2].textContent).toContain('workflow-instantiator');
-    expect(screen.getByRole('button', { name: /Add Rule/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Add Rule/ })).toBeNull();
+    expect(screen.getByText(/Choose an editable onboarding set/)).toBeTruthy();
     fireEvent.click(
-      screen.getByRole('button', { name: 'Back to Asset Detail' }),
+      screen.getByRole('button', { name: 'Back to Service Detail' }),
     );
     expect(screen.getByText('Embedding model: bge-m3')).toBeTruthy();
   });
@@ -934,7 +1557,7 @@ describe('configured assets catalog', () => {
     vi.mocked(listConfiguredAssets).mockResolvedValue([]);
     render(<ConfiguredAssetsCatalog />);
     expect(
-      await screen.findByText('No data assets are configured.'),
+      await screen.findByText('No service assets are configured.'),
     ).toBeTruthy();
   });
 

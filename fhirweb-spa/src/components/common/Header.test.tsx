@@ -9,18 +9,39 @@ const auth = vi.hoisted(() => ({
   token: 'test',
 }));
 const allowed = vi.hoisted(() => ({ value: false }));
+const extraRole = vi.hoisted(() => ({ value: '' }));
 vi.mock('react-redux', () => ({
   useSelector: (select: (state: unknown) => unknown) => select({ auth }),
   useDispatch: () => vi.fn(),
 }));
 vi.mock('../../services/auth/oidc', () => ({
   hasRealmRole: (_token: string, role: string) =>
-    allowed.value && role === 'agentbuilder',
+    (allowed.value && role === 'agentbuilder') || role === extraRole.value,
   signOut: vi.fn(),
 }));
 afterEach(cleanup);
 
 describe('catalog navigation authorization', () => {
+  it.each(['tenant-admin', 'admin'])(
+    'shows data assets but not agent marketplace to %s',
+    (role) => {
+      allowed.value = false;
+      extraRole.value = role;
+      render(
+        <MemoryRouter>
+          <Header />
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByTitle('Menu'));
+      expect(
+        screen.queryAllByRole('link', { name: 'Service Marketplace' }),
+      ).toHaveLength(2);
+      expect(
+        screen.queryAllByRole('link', { name: 'Agent Marketplace' }),
+      ).toHaveLength(0);
+      extraRole.value = '';
+    },
+  );
   it.each([false, true])(
     'shows catalog links only when agentbuilder is %s',
     (canUse) => {
@@ -32,7 +53,7 @@ describe('catalog navigation authorization', () => {
       );
       fireEvent.click(screen.getByTitle('Menu'));
       expect(
-        screen.queryAllByRole('link', { name: 'Data Foundry Service' }),
+        screen.queryAllByRole('link', { name: 'Service Marketplace' }),
       ).toHaveLength(canUse ? 2 : 0);
     },
   );

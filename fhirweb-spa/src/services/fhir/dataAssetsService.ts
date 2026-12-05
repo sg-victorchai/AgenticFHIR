@@ -117,6 +117,29 @@ export const listDataAssets = async (): Promise<CapabilityResource[]> => {
   return metadata.rest?.flatMap((rest) => rest.resource ?? []) ?? [];
 };
 
+export const getDataAssetDefinitionUrls = async (
+  resourceTypes: string[],
+): Promise<Record<string, string | undefined>> => {
+  const client = await createFHIRClient();
+  const urls: Record<string, string | undefined> = {};
+  for (let index = 0; index < resourceTypes.length; index += 6) {
+    await Promise.all(
+      resourceTypes.slice(index, index + 6).map(async (resourceType) => {
+        try {
+          const definition = (await client.read({
+            resourceType: 'StructureDefinition',
+            id: resourceType,
+          })) as StructureDefinitionData;
+          urls[resourceType] = definition.url;
+        } catch {
+          urls[resourceType] = undefined;
+        }
+      }),
+    );
+  }
+  return urls;
+};
+
 export const getDataAssetDetails = async (
   resource: CapabilityResource,
 ): Promise<DataAssetDetails> => {

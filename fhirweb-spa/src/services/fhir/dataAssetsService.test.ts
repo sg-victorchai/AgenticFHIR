@@ -10,13 +10,43 @@ vi.mock('./client', () => ({
   createFHIRClient: mocks.createFHIRClient,
 }));
 
-import { getDataAssetDetails, listDataAssets } from './dataAssetsService';
+import {
+  getDataAssetDefinitionUrls,
+  getDataAssetDetails,
+  listDataAssets,
+} from './dataAssetsService';
 
 afterEach(() => {
   vi.clearAllMocks();
 });
 
 describe('FHIR data assets service', () => {
+  it('reads definition URLs and isolates individual lookup failures', async () => {
+    mocks.createFHIRClient.mockResolvedValue({
+      request: mocks.request,
+      read: mocks.read,
+    });
+    mocks.read.mockImplementation(async ({ id }: { id: string }) => {
+      if (id === 'Missing') throw new Error('Not found');
+      return { url: `http://fhir4java.org/StructureDefinition/${id}` };
+    });
+    await expect(
+      getDataAssetDefinitionUrls([
+        'PurchaseOrder',
+        'Missing',
+        'PurchaseOrderReceipt',
+      ]),
+    ).resolves.toEqual({
+      PurchaseOrder: 'http://fhir4java.org/StructureDefinition/PurchaseOrder',
+      Missing: undefined,
+      PurchaseOrderReceipt:
+        'http://fhir4java.org/StructureDefinition/PurchaseOrderReceipt',
+    });
+    expect(mocks.read).toHaveBeenCalledWith({
+      resourceType: 'StructureDefinition',
+      id: 'PurchaseOrder',
+    });
+  });
   it('lists resource declarations from CapabilityStatement metadata', async () => {
     const resources = [
       {

@@ -6,7 +6,6 @@ import {
   ConfiguredAssetDetail,
   disableConfiguredAsset,
   findWorkflowDefinition,
-  getStorageArtifacts,
   getAssetBusinessRules,
   getConfiguredAsset,
   getConfiguredAssetWorkflow,
@@ -23,10 +22,13 @@ import {
 import BusinessRuleManager from './BusinessRuleManager';
 import EventTriggerManager from './EventTriggerManager';
 import ServiceOnboarding from './ServiceOnboarding';
+import DataSourcePanel from './DataSourcePanel';
+import DataSourceChangeSelector from './DataSourceChangeSelector';
+import DraftAssetDetail from './DraftAssetDetail';
+import ServiceChangeSetWorkspace from './ServiceChangeSetWorkspace';
 import AiBrandIcon from './AiBrandIcon';
 import ExpandableIntro from './ExpandableIntro';
 import { getOidcUser, hasRealmRole } from '../../services/auth/oidc';
-import JSZip from 'jszip';
 
 const messageFor = (error: unknown) =>
   error instanceof Error ? error.message : 'Unable to load configured assets.';
@@ -285,8 +287,22 @@ export default function ConfiguredAssetsCatalog({
   const [rulesError, setRulesError] = useState<string | null>(null);
   const [openAddRuleOnRulesView, setOpenAddRuleOnRulesView] = useState(false);
   const [view, setView] = useState<
-    'detail' | 'rules' | 'triggers' | 'sessions' | 'onboarding'
+    | 'detail'
+    | 'rules'
+    | 'triggers'
+    | 'sessions'
+    | 'onboarding'
+    | 'changesets'
+    | 'draft'
   >('detail');
+  const [draftAsset, setDraftAsset] = useState<ConfiguredAsset | null>(null);
+  const [changeSetId, setChangeSetId] = useState<string | undefined>();
+  const [selectingDataSourceSet, setSelectingDataSourceSet] = useState(false);
+  const [resumeSessionId, setResumeSessionId] = useState<string | undefined>();
+  const [changeSetSection, setChangeSetSection] = useState<
+    'overview' | 'test-data' | 'tests' | 'review'
+  >('overview');
+  const [draftResourcesOnly, setDraftResourcesOnly] = useState(false);
   const [onboardingLaunch, setOnboardingLaunch] = useState<{
     context: 'new' | 'storage' | 'rule' | 'reconcile';
     entrySkill: string;
@@ -295,6 +311,7 @@ export default function ConfiguredAssetsCatalog({
   }>({ context: 'new', entrySkill: 'fhir4java-model-resource-entity' });
   const [updateMenuOpen, setUpdateMenuOpen] = useState(false);
   const [returnToSection, setReturnToSection] = useState<string | null>(null);
+  const [loadedDetailKey, setLoadedDetailKey] = useState('');
   const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -302,12 +319,19 @@ export default function ConfiguredAssetsCatalog({
   const [assetActionError, setAssetActionError] = useState<string | null>(null);
 
   useEffect(() => {
+    setSelectingDataSourceSet(false);
+  }, [selected]);
+
+  useEffect(() => {
     let active = true;
     const setPermissions = (accessToken: string | null) => {
-      const platformAdmin = hasRealmRole(accessToken, 'PLATFORM_ADMIN');
+      const platformAdmin =
+        hasRealmRole(accessToken, 'admin') ||
+        hasRealmRole(accessToken, 'PLATFORM_ADMIN');
       setCanDeleteAssets(platformAdmin);
       setCanManage(
         platformAdmin ||
+          hasRealmRole(accessToken, 'tenant-admin') ||
           hasRealmRole(accessToken, 'POWER_USER') ||
           hasRealmRole(accessToken, 'agentbuilder'),
       );
@@ -332,17 +356,21 @@ export default function ConfiguredAssetsCatalog({
     setWorkflowDetailsOpen(false);
     const load = async () => {
       if (!selected) {
-        const result = await listConfiguredAssets();
+        const result = changeSetId
+          ? await listConfiguredAssets(changeSetId)
+          : await listConfiguredAssets();
         if (active) setAssets(result);
         return;
       }
       const [assetResult, rulesResult] = await Promise.allSettled([
         getConfiguredAsset(selected),
-        getAssetBusinessRules(selected),
+        getAssetBusinessRules(selected, changeSetId),
       ]);
       if (!active) return;
-      if (assetResult.status === 'fulfilled') setDetail(assetResult.value);
-      else throw assetResult.reason;
+      if (assetResult.status === 'fulfilled') {
+        setDetail(assetResult.value);
+        setLoadedDetailKey(`${selected}:${changeSetId || ''}`);
+      } else throw assetResult.reason;
       if (rulesResult.status === 'fulfilled') setRules(rulesResult.value);
       else setRulesError(messageFor(rulesResult.reason));
       if (assetResult.value.workflowName) {
@@ -371,21 +399,39 @@ export default function ConfiguredAssetsCatalog({
     return () => {
       active = false;
     };
-  }, [selected, attempt]);
+  }, [selected, attempt, changeSetId]);
 
   useEffect(() => {
-    if (!returnToSection || loading || !detail) return;
-    document.getElementById(returnToSection)?.scrollIntoView({
+    if (
+      !returnToSection ||
+      loading ||
+      !detail ||
+      loadedDetailKey !== `${selected}:${changeSetId || ''}`
+    )
+      return;
+    const section = document.getElementById(returnToSection);
+    const details = section?.querySelector('details');
+    if (details) details.open = true;
+    section?.scrollIntoView({
       behavior: 'smooth',
       block: 'start',
     });
     setReturnToSection(null);
-  }, [returnToSection, loading, detail]);
+  }, [
+    returnToSection,
+    loading,
+    detail,
+    loadedDetailKey,
+    selected,
+    changeSetId,
+  ]);
 
-  const visible = assets.filter((asset) =>
-    `${asset.resourceType} ${asset.workflowName || ''} ${asset.authoringSource}`
-      .toLowerCase()
-      .includes(filter.trim().toLowerCase()),
+  const visible = assets.filter(
+    (asset) =>
+      (!draftResourcesOnly || asset.status === 'DRAFT') &&
+      `${asset.resourceType} ${asset.workflowName || ''} ${asset.authoringSource}`
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase()),
   );
   const expanded = detail?.authoringSource === 'platform';
   const workflowBootstrap = rules.find(
@@ -504,7 +550,15 @@ export default function ConfiguredAssetsCatalog({
     setWorkflowSaving(true);
     setWorkflowDialogError(null);
     try {
-      await assignConfiguredAssetWorkflow(selected, workflowIdentifier.trim());
+      if (!changeSetId)
+        throw new Error(
+          'Choose an onboarding set before assigning a workflow.',
+        );
+      await assignConfiguredAssetWorkflow(
+        selected,
+        workflowIdentifier.trim(),
+        changeSetId,
+      );
       setWorkflowDialogOpen(false);
       setWorkflowActionError(null);
       setAttempt((value) => value + 1);
@@ -535,7 +589,9 @@ export default function ConfiguredAssetsCatalog({
     setWorkflowSaving(true);
     setWorkflowDialogError(null);
     try {
-      await removeConfiguredAssetWorkflow(selected);
+      if (!changeSetId)
+        throw new Error('Choose an onboarding set before removing a workflow.');
+      await removeConfiguredAssetWorkflow(selected, changeSetId);
       setAttempt((value) => value + 1);
     } catch (failure) {
       setWorkflowActionError(
@@ -554,30 +610,49 @@ export default function ConfiguredAssetsCatalog({
     entityName = '',
     phase?: number,
   ) => {
+    setResumeSessionId(undefined);
     setOnboardingLaunch({ context, entrySkill, entityName, phase });
     setUpdateMenuOpen(false);
     setView('onboarding');
   };
 
-  const downloadAssetStorageArtifacts = async () => {
-    if (!detail) return;
-    const saved = getStorageArtifacts(detail.resourceType);
-    if (!saved?.[1].artifacts.length) return;
-    const zip = new JSZip();
-    saved[1].artifacts.forEach((artifact) =>
-      zip.file(artifact.fileName, artifact.content),
-    );
-    const blob = await zip.generateAsync({ type: 'blob' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${detail.resourceType}-storage-artifacts.zip`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <div>
+      {changeSetId && view !== 'changesets' && (
+        <div className="mb-3 border-l-4 border-cyan-600 bg-cyan-50 p-3 text-sm">
+          Editing in an onboarding set. Changes are not live until promotion.{' '}
+          <button
+            type="button"
+            className="font-semibold text-cyan-800 underline"
+            onClick={() => setView('changesets')}
+          >
+            Open onboarding set
+          </button>{' '}
+          <button
+            type="button"
+            className="ml-3 text-cyan-800 underline"
+            onClick={() => {
+              setChangeSetId(undefined);
+              setDraftResourcesOnly(false);
+              setFilter('');
+            }}
+          >
+            Leave draft
+          </button>
+        </div>
+      )}
+      {!changeSetId && (view === 'rules' || view === 'triggers') && (
+        <div className="mb-3 border-l-4 border-amber-500 bg-amber-50 p-3 text-sm">
+          Choose an editable onboarding set to change this configuration.{' '}
+          <button
+            type="button"
+            className="font-semibold underline"
+            onClick={() => setView('changesets')}
+          >
+            Choose onboarding set
+          </button>
+        </div>
+      )}
       {selected && view !== 'onboarding' && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <h2 className="min-w-0 break-words text-xl font-semibold text-slate-900">
@@ -593,7 +668,12 @@ export default function ConfiguredAssetsCatalog({
             type="button"
             className="max-w-full rounded-md border border-cyan-300 bg-cyan-50 px-3 py-2 text-sm font-semibold text-cyan-800 hover:bg-cyan-100 hover:text-cyan-950 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2"
             onClick={() => {
-              if (view === 'rules' || view === 'triggers') setView('detail');
+              if (
+                view === 'rules' ||
+                view === 'triggers' ||
+                view === 'changesets'
+              )
+                setView('detail');
               else if (view === 'sessions') {
                 setView('detail');
                 setSelected(null);
@@ -603,9 +683,9 @@ export default function ConfiguredAssetsCatalog({
               }
             }}
           >
-            {view === 'rules' || view === 'triggers'
-              ? 'Back to Asset Detail'
-              : 'Back to Asset List'}
+            {view === 'rules' || view === 'triggers' || view === 'changesets'
+              ? 'Back to Service Detail'
+              : 'Back to Service Assets'}
           </button>
           {view === 'detail' &&
             detail?.authoringSource === 'portal' &&
@@ -650,9 +730,9 @@ export default function ConfiguredAssetsCatalog({
                       [
                         'Update workflow',
                         'fhir4java-model-business-workflow',
-                        3,
+                        4,
                       ],
-                      ['Update data source', 'fhir4java-map-entity-storage', 4],
+                      ['Update data source', 'fhir4java-map-entity-storage', 3],
                     ].map(([label, skill, phase]) => (
                       <button
                         key={String(skill)}
@@ -698,18 +778,25 @@ export default function ConfiguredAssetsCatalog({
       )}
       {!selected && view === 'detail' && !loading && !error && (
         <>
+          {draftResourcesOnly && (
+            <div className="mb-4 border-l-4 border-amber-500 bg-amber-50 p-3">
+              <h2 className="font-semibold text-slate-900">
+                Draft resources in this onboarding set
+              </h2>
+              <p className="mt-1 text-sm text-slate-700">
+                These resources are available in the sandbox only. They are not
+                part of the live Resource Catalog until promotion.
+              </p>
+            </div>
+          )}
           <ExpandableIntro>
-            Data Foundry provides a governed foundation for the data your
-            business depends on. Define standard FHIR resources or create custom
-            resources tailored to your domain, then store data within the
-            platform or connect existing databases and APIs. A consistent FHIR
-            interface, combined with configurable workflows, business rules, and
-            reliable event delivery, helps your applications and AI agents work
-            from trusted, interoperable data. The platform normalizes
-            terminology to create a semantic ontology layer that helps AI agents
-            understand how data concepts relate across resources and systems—all
-            without forcing a wholesale migration or custom integration for
-            every system.{' '}
+            Service assets help you organize and manage trusted application
+            services that manage the business logic and process. Use standard
+            data types or create your own, and connect existing systems or store
+            data on the platform. Shared terminology, workflows, and business
+            rules help applications and AI agents understand and use data
+            consistently across systems, without moving everything to a new
+            system.{' '}
             <button
               type="button"
               onClick={() => {
@@ -718,7 +805,7 @@ export default function ConfiguredAssetsCatalog({
               }}
               className="font-semibold text-cyan-800 underline decoration-cyan-300 underline-offset-2 hover:text-cyan-950 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2"
             >
-              View the Encounter data asset example
+              View the Encounter service asset example
             </button>
           </ExpandableIntro>
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -731,24 +818,37 @@ export default function ConfiguredAssetsCatalog({
                 className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2.5 text-sm"
               />
               <span className="shrink-0 text-xs text-slate-500">
-                {assets.length} data assets
+                {draftResourcesOnly
+                  ? `${visible.length} draft resources`
+                  : `${assets.length} service assets`}
               </span>
             </div>
             {canManage && (
-              <div className="flex items-center gap-2 sm:ml-auto">
+              <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
                 <button
                   type="button"
                   onClick={() => setView('sessions')}
                   className="rounded border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                 >
-                  My Sessions
+                  View Existing Setups
                 </button>
                 <button
                   type="button"
                   onClick={() => launchOnboarding('new', defaultSkill)}
                   className="rounded bg-cyan-800 px-3 py-2 text-sm font-semibold text-white"
                 >
-                  + New Asset
+                  Start New Setup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChangeSetId(undefined);
+                    setDraftResourcesOnly(false);
+                    setView('changesets');
+                  }}
+                  className="rounded border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                >
+                  Manage Onboarding Sets
                 </button>
               </div>
             )}
@@ -768,6 +868,12 @@ export default function ConfiguredAssetsCatalog({
                   type="button"
                   aria-label={`View ${asset.resourceType} configuration`}
                   onClick={() => {
+                    if (asset.status === 'DRAFT') {
+                      setChangeSetId(asset.serviceChangeSetId || changeSetId);
+                      setDraftAsset(asset);
+                      setView('draft');
+                      return;
+                    }
                     setSelected(asset.resourceType);
                     setView('detail');
                   }}
@@ -790,6 +896,11 @@ export default function ConfiguredAssetsCatalog({
                       {asset.enabled ? 'Active' : 'Disabled'}
                     </span>
                     <span>{asset.fhirVersions.join(', ')}</span>
+                    {asset.status === 'DRAFT' && (
+                      <span className="font-semibold text-amber-800">
+                        Draft · open onboarding set
+                      </span>
+                    )}
                   </div>
                   <p className="mt-3 text-sm text-slate-600">
                     {asset.businessRuleCount} business rules
@@ -799,6 +910,8 @@ export default function ConfiguredAssetsCatalog({
                   </p>
                 </button>
                 {canDeleteAssets &&
+                  !changeSetId &&
+                  asset.status !== 'DRAFT' &&
                   asset.authoringSource === 'portal' &&
                   asset.enabled && (
                     <button
@@ -824,7 +937,7 @@ export default function ConfiguredAssetsCatalog({
                           setAssetActionError(
                             failure instanceof Error
                               ? failure.message
-                              : 'Unable to disable this data asset.',
+                              : 'Unable to disable this service asset.',
                           );
                         }
                       }}
@@ -837,9 +950,11 @@ export default function ConfiguredAssetsCatalog({
             ))}
             {!visible.length && (
               <p className="col-span-full py-8 text-center text-sm text-slate-500">
-                {assets.length
-                  ? 'No data assets match this filter.'
-                  : 'No data assets are configured.'}
+                {draftResourcesOnly
+                  ? 'No draft resources were returned for this onboarding set.'
+                  : assets.length
+                    ? 'No service assets match this filter.'
+                    : 'No service assets are configured.'}
               </p>
             )}
           </div>
@@ -907,13 +1022,6 @@ export default function ConfiguredAssetsCatalog({
                   ),
                 )}
               </div>
-              <div className="mt-3 space-y-1">
-                {detail.profileUrls.map((url) => (
-                  <p key={url} className="break-all font-mono text-xs">
-                    {url}
-                  </p>
-                ))}
-              </div>
             </AssetSection>
           </div>
           <section
@@ -927,6 +1035,10 @@ export default function ConfiguredAssetsCatalog({
             >
               Workflow
             </h3>
+            <p className="mb-3 text-sm text-slate-600">
+              Workflows define a resource's lifecycle: its stages, who can act,
+              and the conditions for moving from one stage to another.
+            </p>
             {!detail.workflowName && (
               <div className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 bg-white p-3 sm:p-4">
                 <p className="text-sm text-slate-600">No workflow assigned.</p>
@@ -946,7 +1058,7 @@ export default function ConfiguredAssetsCatalog({
                           'reconcile',
                           'fhir4java-model-business-workflow',
                           detail.resourceType,
-                          3,
+                          4,
                         )
                       }
                       className="inline-flex h-11 items-center gap-2 rounded border border-cyan-200 bg-cyan-50 px-3 text-sm font-semibold text-cyan-900 hover:bg-cyan-100 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2"
@@ -1539,6 +1651,10 @@ export default function ConfiguredAssetsCatalog({
           )}
           <div id="configured-Business-Rules">
             <AssetSection title="Business Rules" expanded={expanded}>
+              <p className="mb-3 text-sm text-slate-600">
+                Business rules validate data and apply business logic when a
+                resource operation runs, such as creating or updating a record.
+              </p>
               <p>
                 {detail.businessRuleCount} configured rules
                 {rulesError
@@ -1586,124 +1702,42 @@ export default function ConfiguredAssetsCatalog({
               </div>
             </AssetSection>
           </div>
-          {detail.authoringSource === 'portal' && (
-            <div id="configured-Storage">
-              <AssetSection title="Storage" expanded={expanded}>
-                {!detail.storageDesign?.branch ? (
-                  <div className="border border-slate-200 bg-white p-4">
-                    <h3 className="font-semibold text-slate-900">
-                      Data source not configured
-                    </h3>
-                    <p className="mt-1 text-sm text-slate-600">
-                      {detail.resourceType} currently uses the default internal
-                      JSONB store. Configure a data source to use a relational
-                      or external store.
-                    </p>
-                    {canManage && (
-                      <button
-                        type="button"
-                        className={`${controlClass} mt-3`}
-                        onClick={() =>
-                          launchOnboarding(
-                            'storage',
-                            'fhir4java-map-entity-storage',
-                            detail.resourceType,
-                          )
-                        }
-                      >
-                        Configure data source with AI ✦
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="border border-slate-200 bg-white p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h3 className="font-semibold text-slate-900">
-                        {detail.storageDesign.branch} ·{' '}
-                        {{
-                          A1: 'Internal JSONB',
-                          A2: 'Internal relational',
-                          B1: 'External relational',
-                          B2: 'External REST API',
-                        }[detail.storageDesign.branch] || 'Configured storage'}
-                      </h3>
-                      {canManage && (
-                        <button
-                          type="button"
-                          className={controlClass}
-                          onClick={() =>
-                            launchOnboarding(
-                              'reconcile',
-                              'fhir4java-map-entity-storage',
-                              detail.resourceType,
-                              4,
-                            )
-                          }
-                        >
-                          Reconfigure ✦
-                        </button>
-                      )}
-                    </div>
-                    {detail.storageDesign.configuredAt && (
-                      <p className="mt-2 text-xs text-slate-500">
-                        Configured on{' '}
-                        {new Date(
-                          detail.storageDesign.configuredAt,
-                        ).toLocaleDateString()}
-                      </p>
-                    )}
-                    {detail.storageDesign.branch === 'A1' ? (
-                      <p className="mt-2 text-sm text-emerald-800">
-                        ✓ Default storage — no migration needed.
-                      </p>
-                    ) : (
-                      <>
-                        <p className="mt-2 text-sm text-slate-600">
-                          {detail.storageDesign.artifactsGenerated
-                            ? 'Artifacts generated — apply manually before deploy:'
-                            : 'No generated artifacts are recorded for this data source.'}
-                        </p>
-                        {detail.storageDesign.artifacts?.length ? (
-                          <ul className="mt-2 list-inside list-disc text-xs text-slate-600">
-                            {detail.storageDesign.artifacts.map(
-                              (artifact, index) => (
-                                <li
-                                  key={`${artifact.fileName || artifact.filename || artifact.type}-${index}`}
-                                >
-                                  {artifact.fileName ||
-                                    artifact.filename ||
-                                    artifact.type}
-                                </li>
-                              ),
-                            )}
-                          </ul>
-                        ) : null}
-                        {detail.storageDesign.artifactsGenerated &&
-                        getStorageArtifacts(detail.resourceType) ? (
-                          <button
-                            type="button"
-                            onClick={() => void downloadAssetStorageArtifacts()}
-                            className={`${controlClass} mt-3`}
-                          >
-                            ↓ Download artifacts
-                          </button>
-                        ) : detail.storageDesign.artifactsGenerated ? (
-                          <p className="mt-3 border-l-4 border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">
-                            Artifacts from session{' '}
-                            {detail.storageDesign.sessionId || 'unknown'} are no
-                            longer in browser memory. Re-run the storage session
-                            to regenerate them.
-                          </p>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                )}
-              </AssetSection>
-            </div>
-          )}
+          <div id="configured-Storage">
+            <AssetSection title="Data Source" expanded={expanded}>
+              <DataSourcePanel
+                key={`${detail.resourceType}:${changeSetId || 'live'}`}
+                resourceType={detail.resourceType}
+                changeSetId={changeSetId}
+              />
+              {canManage && !selectingDataSourceSet && (
+                <button
+                  type="button"
+                  className={`${controlClass} mt-3`}
+                  onClick={() => setSelectingDataSourceSet(true)}
+                >
+                  {changeSetId ? 'Switch onboarding set' : 'Change data source'}
+                </button>
+              )}
+              {selectingDataSourceSet && (
+                <DataSourceChangeSelector
+                  resourceType={detail.resourceType}
+                  onCancel={() => setSelectingDataSourceSet(false)}
+                  onSelect={(id) => {
+                    setReturnToSection('configured-Storage');
+                    setChangeSetId(id);
+                    setSelectingDataSourceSet(false);
+                  }}
+                />
+              )}
+            </AssetSection>
+          </div>
           <div id="configured-Event-Triggers">
             <AssetSection title="Event Triggers" expanded={expanded}>
+              <p className="mb-3 text-sm text-slate-600">
+                Event triggers respond to resource events, such as a record
+                being created or updated, by starting configured follow-up
+                actions.
+              </p>
               <p>{detail.eventTriggerCount} configured triggers</p>
               <button
                 type="button"
@@ -1775,8 +1809,9 @@ export default function ConfiguredAssetsCatalog({
         ) : (
           <BusinessRuleManager
             resourceType={selected || ''}
+            changeSetId={changeSetId}
             rules={rules}
-            canManage={canManage}
+            canManage={canManage && Boolean(changeSetId)}
             openAddForm={openAddRuleOnRulesView}
             onChanged={() => setAttempt((value) => value + 1)}
           />
@@ -1784,8 +1819,40 @@ export default function ConfiguredAssetsCatalog({
       {detail && !loading && !error && view === 'triggers' && (
         <EventTriggerManager
           resourceType={selected || ''}
-          canManage={canManage}
+          changeSetId={changeSetId}
+          canManage={canManage && Boolean(changeSetId)}
           onChanged={() => setAttempt((value) => value + 1)}
+        />
+      )}
+      {view === 'draft' && draftAsset && changeSetId && (
+        <DraftAssetDetail
+          asset={draftAsset}
+          changeSetId={changeSetId}
+          onBack={() => {
+            setDraftAsset(null);
+            setView('detail');
+          }}
+          onOpenChangeSet={() => setView('changesets')}
+        />
+      )}
+      {view === 'changesets' && (
+        <ServiceChangeSetWorkspace
+          initialId={changeSetId}
+          initialSection={changeSetSection}
+          backLabel={
+            selected ? 'Back to Service Detail' : 'Back to Service Assets'
+          }
+          onOpenSession={(id) => {
+            setResumeSessionId(id);
+            setSelected(null);
+            setView('sessions');
+          }}
+          onBack={() => {
+            setDraftResourcesOnly(false);
+            setChangeSetSection('overview');
+            setView('detail');
+            setAttempt((value) => value + 1);
+          }}
         />
       )}
       {!loading &&
@@ -1793,8 +1860,18 @@ export default function ConfiguredAssetsCatalog({
         (view === 'onboarding' || (!selected && view === 'sessions')) && (
           <ServiceOnboarding
             startImmediately={view === 'onboarding'}
-            launch={onboardingLaunch}
-            onBack={() => setView('detail')}
+            initialSessionId={resumeSessionId}
+            launch={resumeSessionId ? undefined : onboardingLaunch}
+            onOpenChangeSet={(id, section) => {
+              setResumeSessionId(undefined);
+              setChangeSetId(id);
+              setChangeSetSection(section || 'overview');
+              setView('changesets');
+            }}
+            onBack={() => {
+              setResumeSessionId(undefined);
+              setView('detail');
+            }}
             onViewAsset={(resourceType) => {
               setView('detail');
               setSelected(resourceType);

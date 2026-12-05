@@ -16,17 +16,31 @@ import {
 const serviceMocks = vi.hoisted(() => ({
   listDataAssets: vi.fn(),
   getDataAssetDetails: vi.fn(),
+  getDataAssetDefinitionUrls: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('../services/fhir/dataAssetsService', () => ({
   listDataAssets: serviceMocks.listDataAssets,
   getDataAssetDetails: serviceMocks.getDataAssetDetails,
+  getDataAssetDefinitionUrls: serviceMocks.getDataAssetDefinitionUrls,
 }));
 
 vi.mock('../services/configuredAssetsService', () => ({
   listConfiguredAssets: vi.fn(async () => []),
   getConfiguredAsset: vi.fn(),
   getAssetBusinessRules: vi.fn(),
+  getConfiguredAssetWorkflow: vi.fn(async () => ({
+    resourceType: 'WorkflowDefinition',
+    stage: [],
+  })),
+  getDataSource: vi.fn(async () => ({
+    kind: 'INTERNAL',
+    scope: 'INTERNAL',
+    status: 'LIVE',
+  })),
+  listDataSources: vi.fn(async () => []),
+  saveDataSource: vi.fn(),
+  testDataSource: vi.fn(),
 }));
 
 afterEach(() => {
@@ -36,6 +50,11 @@ afterEach(() => {
 
 describe('DataAssetsPage', () => {
   it('lists metadata resources and opens definition, search, and operation details', async () => {
+    serviceMocks.getDataAssetDefinitionUrls.mockResolvedValueOnce({
+      Patient: 'http://hl7.org/fhir/StructureDefinition/Patient',
+      AbacPolicy: 'http://fhir4java.org/StructureDefinition/AbacPolicy',
+      LegacyResource: 'http://example.org/StructureDefinition/LegacyResource',
+    });
     serviceMocks.listDataAssets.mockResolvedValue([
       {
         type: 'Patient',
@@ -116,10 +135,10 @@ describe('DataAssetsPage', () => {
 
     expect(
       await screen.findByRole('heading', {
-        name: 'Data Foundry Service',
+        name: 'Resource Catalogue and Service Builder',
       }),
     ).toBeTruthy();
-    expect(document.title).toBe('Data Foundry Service | AgentiFHIR Platform');
+    expect(document.title).toBe('Service Marketplace | AgentiFHIR Platform');
     expect(await screen.findAllByText('Read')).toHaveLength(3);
     expect(
       screen.getByText(/The Resource Catalogue gives your organization/),
@@ -129,7 +148,7 @@ describe('DataAssetsPage', () => {
     fireEvent.keyDown(resourceTab, { key: 'ArrowRight' });
     expect(
       screen
-        .getByRole('tab', { name: 'Data Assets' })
+        .getByRole('tab', { name: 'Service Assets' })
         .getAttribute('aria-selected'),
     ).toBe('true');
     expect(
@@ -138,12 +157,12 @@ describe('DataAssetsPage', () => {
         .closest('[role="tabpanel"]')
         ?.hasAttribute('hidden'),
     ).toBe(true);
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Data Assets' }), {
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Service Assets' }), {
       key: 'Home',
     });
     expect(resourceTab.getAttribute('aria-selected')).toBe('true');
     expect(screen.getAllByText('Supported Interactions')).toHaveLength(3);
-    expect(screen.getAllByAltText('HL7 FHIR')).toHaveLength(2);
+    expect(await screen.findAllByAltText('HL7 FHIR')).toHaveLength(2);
     expect(screen.getByText('3 available resource types')).toBeTruthy();
     expect(screen.getByText('Custom')).toBeTruthy();
     expect(
@@ -207,11 +226,77 @@ describe('DataAssetsPage', () => {
     expect(screen.getByText('return')).toBeTruthy();
 
     fireEvent.click(
-      screen.getByRole('button', { name: 'Back to Data Assets' }),
+      screen.getByRole('button', { name: 'Back to Service Assets' }),
     );
     expect(
       screen.getByRole('button', { name: 'View Patient resource details' }),
     ).toBeTruthy();
+  });
+
+  it('classifies resource cards and details from StructureDefinition URLs, not advertised profiles', async () => {
+    serviceMocks.listDataAssets.mockResolvedValueOnce([
+      {
+        type: 'PurchaseOrder',
+        supportedProfile: ['http://hl7.org/fhir/StructureDefinition/Basic'],
+      },
+      { type: 'PurchaseOrderReceipt' },
+      {
+        type: 'Patient',
+        profile: 'http://fhir4java.org/StructureDefinition/Other',
+      },
+      {
+        type: 'Other',
+        profile: 'http://fhir4java.org/StructureDefinition/Other',
+      },
+      { type: 'Unavailable' },
+    ]);
+    serviceMocks.getDataAssetDefinitionUrls.mockResolvedValueOnce({
+      PurchaseOrder: 'http://fhir4java.org/StructureDefinition/PurchaseOrder',
+      PurchaseOrderReceipt:
+        'http://fhir4java.org/StructureDefinition/PurchaseOrderReceipt',
+      Patient: 'http://hl7.org/fhir/StructureDefinition/Patient',
+      Other: 'http://example.org/StructureDefinition/Other',
+      Unavailable: undefined,
+    });
+    serviceMocks.getDataAssetDetails.mockResolvedValueOnce({
+      structureDefinition: {
+        type: 'PurchaseOrder',
+        url: 'http://fhir4java.org/StructureDefinition/PurchaseOrder',
+      },
+      operations: [],
+    });
+    render(<DataAssetsPage />);
+    const order = await screen.findByRole('button', {
+      name: 'View PurchaseOrder resource details',
+    });
+    expect(await within(order).findByText('Custom')).toBeVisible();
+    expect(
+      within(
+        screen.getByRole('button', {
+          name: 'View PurchaseOrderReceipt resource details',
+        }),
+      ).getByText('Custom'),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole('button', { name: 'View Patient resource details' }),
+      ).getByAltText('HL7 FHIR'),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole('button', { name: 'View Other resource details' }),
+      ).getByAltText('HL7 FHIR'),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole('button', {
+          name: 'View Unavailable resource details',
+        }),
+      ).getByText('Definition unavailable'),
+    ).toBeVisible();
+    fireEvent.click(order);
+    expect(await screen.findByText('Custom')).toBeVisible();
+    expect(screen.queryByAltText('HL7 FHIR')).toBeNull();
   });
 
   it('opens the Encounter data asset detail from the Data Assets intro link', async () => {
@@ -235,17 +320,17 @@ describe('DataAssetsPage', () => {
     vi.mocked(getAssetBusinessRules).mockResolvedValue([]);
 
     render(<DataAssetsPage />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Data Assets' }));
-    await screen.findByText('1 data assets');
+    fireEvent.click(screen.getByRole('tab', { name: 'Service Assets' }));
+    await screen.findByText('1 service assets');
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'View the Encounter data asset example',
+        name: 'View the Encounter service asset example',
       }),
     );
 
     expect(
       screen
-        .getByRole('tab', { name: 'Data Assets' })
+        .getByRole('tab', { name: 'Service Assets' })
         .getAttribute('aria-selected'),
     ).toBe('true');
     expect(
@@ -277,7 +362,7 @@ describe('DataAssetsPage', () => {
     vi.mocked(getAssetBusinessRules).mockResolvedValueOnce([]);
     render(<DataAssetsPage />);
     await screen.findByText('1 available resource types');
-    fireEvent.click(screen.getByRole('tab', { name: 'Data Assets' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Service Assets' }));
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'View Encounter configuration',
@@ -294,12 +379,12 @@ describe('DataAssetsPage', () => {
     expect(await screen.findByText('Structure definition')).toBeTruthy();
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'Back to Encounter Data Assets',
+        name: 'Back to Encounter Service Assets',
       }),
     );
     expect(
       screen
-        .getByRole('tab', { name: 'Data Assets' })
+        .getByRole('tab', { name: 'Service Assets' })
         .getAttribute('aria-selected'),
     ).toBe('true');
     expect(screen.getByRole('heading', { name: 'Encounter' })).toBeTruthy();
