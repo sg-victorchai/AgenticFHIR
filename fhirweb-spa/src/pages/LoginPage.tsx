@@ -24,28 +24,49 @@ const CertWarningModal: React.FC<{
     <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-sm">
       <div className="flex items-start gap-3 mb-4">
         <div className="flex-shrink-0 w-10 h-10 rounded-full bg-yellow-100 flex items-center justify-center">
-          <svg className="w-5 h-5 text-yellow-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+          <svg
+            className="w-5 h-5 text-yellow-600"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
+            />
           </svg>
         </div>
         <div>
-          <h2 className="text-base font-semibold text-gray-900">Security Certificate Warning</h2>
+          <h2 className="text-base font-semibold text-gray-900">
+            Security Certificate Warning
+          </h2>
           <p className="text-sm text-gray-600 mt-1">
-            The sign-in service uses a self-signed certificate. Mobile browsers may block this without letting you proceed.
+            The sign-in service uses a self-signed certificate. Mobile browsers
+            may block this without letting you proceed.
           </p>
         </div>
       </div>
 
       <ol className="text-sm text-gray-700 space-y-3 mb-5 list-none">
         <li className="flex gap-2">
-          <span className="flex-shrink-0 w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center">1</span>
+          <span className="flex-shrink-0 w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center">
+            1
+          </span>
           <span>
-            Tap <strong>Open Identity Provider</strong> below. When your browser shows a security warning, tap <strong>Advanced → Proceed</strong> (or <strong>Accept</strong>).
+            Tap <strong>Open Identity Provider</strong> below. When your browser
+            shows a security warning, tap <strong>Advanced → Proceed</strong>{' '}
+            (or <strong>Accept</strong>).
           </span>
         </li>
         <li className="flex gap-2">
-          <span className="flex-shrink-0 w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center">2</span>
-          <span>Return to this tab and tap <strong>Proceed to Sign In</strong>.</span>
+          <span className="flex-shrink-0 w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center">
+            2
+          </span>
+          <span>
+            Return to this tab and tap <strong>Proceed to Sign In</strong>.
+          </span>
         </li>
       </ol>
 
