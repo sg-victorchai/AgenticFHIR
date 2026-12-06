@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-05
 
-**Status:** LAN deployment tooling implemented; DDNS deployment remains proposed. LAN network reachability, identity integration and client trust require operator verification.
+**Status:** LAN and public-IP demo deployment tooling implemented; DDNS deployment remains proposed. Public identity integration, internet reachability and client trust require operator verification.
 
-**Scope:** Deploy the production `fhirweb-spa` behind NGINX in local Docker first, reachable on the LAN at `https://192.168.10.115` with a self-signed certificate; then optionally expose it through a free No-IP hostname and a publicly trusted Let's Encrypt certificate.
+**Scope:** Deploy `fhirweb-spa` behind NGINX in local Docker first, reachable on the LAN at `https://192.168.10.115` with a self-signed certificate; optionally deploy a separate public-IP demo, then later expose it through a free No-IP hostname and a publicly trusted Let's Encrypt certificate.
 
 ## 1. Goals and boundaries
 
@@ -77,7 +77,9 @@ Maintain two independently selectable configuration sets for the same applicatio
 | TLS | Self-signed IP-SAN certificate, explicitly trusted by clients and backend | Let's Encrypt hostname certificate and monitored renewal |
 | Identity | IP-based issuer and matching client redirects, tenant issuer and backend trust | Hostname-based issuer and matching client redirects, tenant issuer and backend trust |
 
-The `lan` deployment files and instructions are in `fhirweb-spa/deploy/lan/`; the `ddns` profile is still proposed. Reuse the reviewed application-route policy and upstream services, while keeping each profile's environment, NGINX configuration, certificate mounts and published ports distinct. Select one active profile at a time; the two are not assumed to be simultaneously usable on the same host ports or with the same issuer. Docker Compose merges configuration across files: inspect the rendered result rather than assuming an override removes inherited ports, volumes or services.
+An intermediate **public-IP demo** profile is implemented in `fhirweb-spa/deploy/wan/`. It builds a separate SPA for the operator-supplied public IPv4 address and runs a separate NGINX container on host port 8443; the router forwards external 443 to that port. The self-signed certificate must contain that public IP. It does not configure Keycloak or the backend: public login and continued LAN login require coordinated identity and RBAC changes before acceptance. Use non-sensitive demo data and restrict external access until authorization is verified.
+
+The `lan` deployment files and instructions are in `fhirweb-spa/deploy/lan/`; the `ddns` profile is still proposed. Reuse the reviewed application-route policy and upstream services, while keeping each profile's environment, NGINX configuration, certificate mounts and published ports distinct. LAN and public-IP containers can run concurrently on separate ports, but are not assumed to support simultaneous login with a single fixed issuer. Docker Compose merges configuration across files: inspect the rendered result rather than assuming an override removes inherited ports, volumes or services.
 
 Separate profiles make the deployment settings repeatable; they **do not** by themselves preserve identity or permissions when the issuer changes. The IP-to-hostname issuer migration and rollback described in section 8 remain required. As an alternative, a single canonical hostname issuer from the start may avoid that change, but requires a chosen hostname, LAN DNS resolution, suitable hostname certificate trust and explicit cross-origin/redirect testing if the SPA remains accessed by IP. That alternative is not assumed by the profiles above.
 
@@ -195,6 +197,8 @@ Certbot is only needed in Phase 2 and is a one-shot tool in this design; a separ
 
 Use Vite modes `lan` and `ddns` with deployment-specific, uncommitted `fhirweb-spa/.env.lan.local` and `fhirweb-spa/.env.ddns.local` files, or provide equivalent environment values in the build pipeline. Create the LAN file from `fhirweb-spa/deploy/lan/env.example`; the DDNS input remains proposed. The repository currently ignores `.env.*` files; ensure any shared examples contain placeholders only. All `VITE_*` values are public in the bundle and must not contain secrets. Build separate artifacts for each origin; changing the certificate or NGINX host name does not rewrite URLs embedded in the SPA.
 
+For the intermediate public-IP demo, use the separate `wan` mode and `.env.wan.local` template documented in `fhirweb-spa/deploy/wan/README.md`.
+
 **Phase 1 — `lan` mode (`.env.lan.local`):**
 ```dotenv
 VITE_FHIR_BASE_URL=https://192.168.10.115/fhir
@@ -238,7 +242,7 @@ Deploy the **contents** of `dist/` as `smartapp/` in a versioned release. For th
 
 ### 6.1 Deployment options
 
-Provide two explicit operator actions for each deployment profile. The LAN actions are `bash deploy/lan/deploy.sh setup` and `bash deploy/lan/deploy.sh update`, run from `fhirweb-spa`; see `fhirweb-spa/deploy/lan/README.md` for prerequisites. The DDNS actions remain requirements for future implementation. Both actions use the currently selected profile; switching between `lan` and `ddns` is a separate operation governed by section 6.2.
+Provide two explicit operator actions for each deployment profile. The LAN actions are `bash deploy/lan/deploy.sh setup` and `bash deploy/lan/deploy.sh update`; the public-IP demo uses the corresponding `deploy/wan/deploy.sh` actions. Run them from `fhirweb-spa` and consult each profile's README for prerequisites. The DDNS actions remain requirements for future implementation. Switching between `lan` and `ddns` is a separate operation governed by section 6.2.
 
 | Action | Purpose | Scope |
 |---|---|---|

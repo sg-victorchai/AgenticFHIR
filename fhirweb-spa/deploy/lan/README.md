@@ -4,7 +4,7 @@ This deploys the built SPA and NGINX only. The existing FHIR and Keycloak servic
 
 The LAN origin is `https://192.168.10.115`. This is a proof of concept for trusted networks, not approval to expose patient data or public internet access. NGINX routing is not authorization.
 
-For an isolated public-IP connectivity test, see [`../wan/README.md`](../wan/README.md). It does not expose the application.
+For the separate public-IP SPA deployment, see [`../wan/README.md`](../wan/README.md). Internet login requires coordinated backend identity changes.
 
 ## Prerequisites
 
