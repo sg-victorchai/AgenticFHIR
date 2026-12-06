@@ -65,6 +65,22 @@ The browser uses one HTTPS origin. NGINX forwards approved backend and identity 
 
 The example uses HTTP on the local Docker bridge only for this single-host proof of concept; Docker network membership is not authentication or encryption. Across hosts or untrusted networks, use authenticated TLS with upstream certificate verification, including the correct server name; do not disable verification. Ensure backend and Keycloak trust forwarded headers only from the proxy, and restrict network membership.
 
+### 3.1 Separate deployment profiles
+
+Maintain two independently selectable configuration sets for the same application and backend:
+
+| Configuration | `lan` (Phase 1) | `ddns` (Phase 2) |
+|---|---|---|
+| Browser origin | `https://192.168.10.115` | `https://yourapp.ddns.net` (replace with actual hostname) |
+| SPA build | `lan` Vite mode and IP-based URLs | `ddns` Vite mode and hostname-based URLs |
+| NGINX / Docker | IP server name, local certificate, port 443; LAN firewall scope | Hostname server name, public certificate, ports 80/443; approved public firewall and router rules |
+| TLS | Self-signed IP-SAN certificate, explicitly trusted by clients and backend | Let's Encrypt hostname certificate and monitored renewal |
+| Identity | IP-based issuer and matching client redirects, tenant issuer and backend trust | Hostname-based issuer and matching client redirects, tenant issuer and backend trust |
+
+These are **proposed profiles, not existing deployment files**. Reuse the reviewed application-route policy and upstream services, while keeping each profile's environment, NGINX configuration, certificate mounts and published ports distinct. Select one active profile at a time; the two are not assumed to be simultaneously usable on the same host ports or with the same issuer. Docker Compose merges configuration across files: inspect the rendered result rather than assuming an override removes inherited ports, volumes or services.
+
+Separate profiles make the deployment settings repeatable; they **do not** by themselves preserve identity or permissions when the issuer changes. The IP-to-hostname issuer migration and rollback described in section 8 remain required. As an alternative, a single canonical hostname issuer from the start may avoid that change, but requires a chosen hostname, LAN DNS resolution, suitable hostname certificate trust and explicit cross-origin/redirect testing if the SPA remains accessed by IP. That alternative is not assumed by the profiles above.
+
 ## 4. Prerequisites and decisions
 
 ### Phase 1: local/LAN
@@ -177,9 +193,9 @@ Certbot is only needed in Phase 2 and is a one-shot tool in this design; a separ
 
 ## 6. Build configuration and deployment
 
-Create a deployment-specific, uncommitted environment file in `fhirweb-spa` or provide equivalent build values. Build separate artifacts for each origin; changing the certificate or NGINX host name does not rewrite URLs embedded in the SPA.
+Use Vite modes `lan` and `ddns` with deployment-specific, uncommitted `fhirweb-spa/.env.lan.local` and `fhirweb-spa/.env.ddns.local` files, or provide equivalent environment values in the build pipeline. These are proposed inputs, not files that already exist. The repository currently ignores `.env.*` files; ensure any shared examples contain placeholders only. All `VITE_*` values are public in the bundle and must not contain secrets. Build separate artifacts for each origin; changing the certificate or NGINX host name does not rewrite URLs embedded in the SPA.
 
-**Phase 1 — local/LAN origin:**
+**Phase 1 — `lan` mode (`.env.lan.local`):**
 ```dotenv
 VITE_FHIR_BASE_URL=https://192.168.10.115/fhir
 VITE_AGENT_API_BASE_URL=https://192.168.10.115
@@ -191,7 +207,7 @@ VITE_OIDC_SILENT_REDIRECT_URI=https://192.168.10.115/smartapp/silent-renew
 VITE_OIDC_POST_LOGOUT_REDIRECT_URI=https://192.168.10.115/smartapp/login
 ```
 
-**Phase 2 — public hostname origin:**
+**Phase 2 — `ddns` mode (`.env.ddns.local`):**
 ```dotenv
 VITE_FHIR_BASE_URL=https://yourapp.ddns.net/fhir
 VITE_AGENT_API_BASE_URL=https://yourapp.ddns.net
@@ -207,16 +223,25 @@ These are examples, not actual service addresses. Replace the Phase 2 hostname a
 
 Configure other feature-specific `VITE_*` settings as needed, including any harmonizer endpoint overrides, tenant ID, SMART client ID and STT provider. Do not leave an HTTP URL or localhost fallback for a browser-facing production dependency. An HTTPS SPA cannot safely call an HTTP API from the browser; use HTTPS for external services or route them through the same-origin proxy.
 
-From `fhirweb-spa`, install from the lockfile and build:
+From `fhirweb-spa`, install from the lockfile and build the selected profile:
 
 ```bash
 npm ci
-npm run build
+npm run build -- --mode lan
+# Or, for Phase 2 after configuring the hostname:
+npm run build -- --mode ddns
 ```
 
-Use a Node.js version supported by the installed Vite version. Inspect the built configuration and network requests for unintended localhost URLs, private addresses and secrets. Build values are fixed into the bundle, so configuration changes require a rebuild and redeployment.
+Run only the intended build when deploying: both commands write to `dist`, so stage each output separately before building the other profile. Vite also loads common `.env` files and gives already-exported environment variables precedence over mode files; remove unintended overrides and verify the resulting values. Use a Node.js version supported by the installed Vite version. Inspect the built configuration and network requests for unintended localhost URLs, private addresses in the DDNS build and secrets. Build values are fixed into the bundle, so configuration changes require a rebuild and redeployment.
 
 Deploy the **contents** of `dist/` as `smartapp/` in a versioned release. For the Compose mount above, `./deploy/current/smartapp/index.html` must exist on the host and appear at `/srv/fhirweb/current/smartapp/index.html` in NGINX, alongside `assets/` and `.well-known/`. Do not deploy source maps. Stage the complete release before switching versions, retain the previous release for rollback, and verify the chosen Docker Desktop bind-mount/symlink behavior; recreating NGINX after a release switch may be required. Make files readable by NGINX and writable only by the deployment administrator. Do not treat `vite preview` or `vite dev` as the internet-facing server.
+
+### 6.1 Switching profiles
+
+1. Deploy and accept `lan` first. Record the SPA artifact, Compose and NGINX configuration, certificate/trust settings, Keycloak client and issuer settings, tenant configuration and role/patient bindings needed to restore it.
+2. Before switching, complete the Phase 2 DNS, certificate bootstrap and security prerequisites. Build and stage the `ddns` artifact separately; prepare the matching NGINX/Compose configuration and the identity migration in section 8. Validate the rendered Compose configuration and NGINX configuration before activation.
+3. During an agreed maintenance window, coordinate Keycloak, tenant/backend issuer and trust changes with activation of the DDNS artifact, proxy and certificate. Run the Phase 2 acceptance checks before enabling general public access. Users may need to sign in again because the issuer and origin have changed.
+4. If rollback is needed, restore the `lan` artifact, proxy, certificate/trust, network restrictions and compatible issuer/client/tenant settings together, and reconcile identity and authorization changes using the agreed migration/rollback procedure. Do not blindly restore a database backup over newer data. Verify LAN login and access, and remove public exposure as required.
 
 ## 7. NGINX and TLS design
 
@@ -538,6 +563,7 @@ Monitor certificate expiry and renewal failures; do not depend solely on the sch
 6. If enabled, verify SSE delivery/reconnect and a complete WebSocket voice session. Confirm backend trust of the local certificate for issuer metadata/JWKS without disabling TLS verification.
 7. Verify only intended LAN clients can reach NGINX; confirm public access fails and no router port forwarding has been enabled. Verify Windows reboot, Docker Desktop startup, NGINX restart and upstream resolution after backend container recreation.
 8. Document the self-signed certificate expiry and replacement process, certificate distribution/client trust, release rollback and service recovery. Use the `192.168.10.115` address reservation to prevent address drift.
+9. Inspect the rendered `lan` Compose configuration and served artifact to confirm no DDNS certificate, public-only port or wrong-origin settings are active.
 
 ### Phase 2: public DDNS acceptance
 
@@ -555,6 +581,7 @@ Perform checks from an external network using non-sensitive test data:
 10. If using WSL, repeat external HTTP, HTTPS and renewal-path checks after an unattended Windows reboot and WSL restart; verify services, any refreshed forwarding targets, firewall rules and No-IP updates. Check behavior after an address change and confirm the observed client address is suitable for the chosen security controls.
 11. For Docker Desktop, verify the external network and upstream resolution after backend container recreation; test Windows reboot, Docker Desktop startup, NGINX restart and scheduled renewal without relying on an interactive login if unattended operation is required. Confirm direct backend, database, Redis and Keycloak admin access is blocked externally, and verify any IP-based controls see the expected client address.
 12. Check public Keycloak discovery and token `iss`, tenant discovery and JWKS retrieval from the backend, SMART discovery if enabled, and user/role/patient bindings after issuer migration. Confirm an existing user retains intended access and cannot access another tenant or patient's data.
+13. Inspect the rendered `ddns` Compose configuration and served artifact for the intended hostname, certificate and ports. Test a coordinated profile rollback, including issuer and identity/permission reconciliation, in a non-sensitive test environment.
 
 Useful read-only checks for Phase 1:
 
@@ -581,7 +608,7 @@ docker compose run --rm certbot renew --dry-run
 - **Recovery:** document recovery for a lapsed hostname, expired certificate, failed updater, changed public IP, upstream outage and rollback. Treat hostname loss as a possible security incident, not merely downtime.
 - **Backups:** protect and back up deployment configuration and certificate/account material according to the host's security policy; do not back up secrets into the repository.
 - **Before Phase 1:** confirm the Windows host retains `192.168.10.115`, Docker Desktop startup/network mode, Compose project/network ownership, LAN firewall scope, FHIR base path, local certificate trust, Keycloak issuer settings, feature scope and backend readiness.
-- **Before Phase 2:** additionally confirm public hostname, public IP reachability, router/firewall access, Keycloak proxy and issuer settings, user/role migration, data classification and whether a shared free hostname is acceptable. Resolve the observed Keycloak health-check defect before public exposure.
+- **Before Phase 2:** additionally confirm public hostname, public IP reachability, router/firewall access, Keycloak proxy and issuer settings, user/role migration and rollback, data classification and whether a shared free hostname is acceptable. Resolve the observed Keycloak health-check defect before public exposure.
 
 ## References
 
