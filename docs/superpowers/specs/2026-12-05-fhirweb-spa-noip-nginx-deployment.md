@@ -1,20 +1,21 @@
-# FHIR Web SPA: No-IP, NGINX and HTTPS Deployment
+# FHIR Web SPA: Local Docker HTTPS to Dynamic-DNS Deployment
 
 **Date:** 2026-12-05
 
 **Status:** Proposed design; not yet implemented
 
-**Scope:** Publish `fhirweb-spa` on the internet using a free No-IP hostname, NGINX and a publicly trusted Let's Encrypt certificate.
+**Scope:** Deploy the production `fhirweb-spa` behind NGINX in local Docker first, reachable on the LAN at `https://192.168.10.115` with a self-signed certificate; then optionally expose it through a free No-IP hostname and a publicly trusted Let's Encrypt certificate.
 
 ## 1. Goals and boundaries
 
-- Serve the production SPA at `https://<hostname>/smartapp/`.
-- Keep the hostname pointed at the server's changing public IP address.
-- Encrypt browser traffic using HTTPS and renew the certificate automatically.
+- **Phase 1 (local/LAN):** Serve the production SPA at `https://192.168.10.115/smartapp/` through Docker Desktop on the Windows host, using a self-signed certificate with the IP address in its subject alternative names (SAN).
+- **Phase 2 (public, optional):** Serve the same application at `https://<hostname>/smartapp/`, update DNS when the public IP changes, and use a publicly trusted, automatically renewed certificate.
 - Preserve SPA navigation, OIDC login, FHIR and agent API access, server-sent events (SSE), and WebSocket voice input where those features are deployed.
 - Provide operational procedures, security requirements and acceptance checks.
 
-The preferred proof-of-concept design runs NGINX in a Linux container on Docker Desktop for Windows, alongside the existing `agentic-services` Compose stack and Keycloak. Direct installation in WSL 2 remains an alternative (section 5.1). The actual public hostname, router/firewall configuration and enabled application features remain **unconfirmed**. Examples use `yourapp.ddns.net`; replace it throughout with the registered hostname.
+The preferred proof-of-concept design runs NGINX in a Linux container on Docker Desktop for Windows, alongside the existing `agentic-services` Compose stack and Keycloak. Phase 1 is for trusted LAN clients and does not require public DNS, router port forwarding, No-IP or Let's Encrypt. Phase 2 adds those public-network dependencies. Direct installation in WSL 2 remains an alternative (section 5.3). The actual public hostname, router/firewall configuration and enabled application features remain **unconfirmed**. Examples use `yourapp.ddns.net`; replace it throughout with the registered hostname.
+
+**Feasibility:** Both phases are feasible if Windows/Docker Desktop can publish TCP 443 to the LAN, the Windows firewall permits the intended clients, and NGINX can reach the backend services. Phase 1's self-signed certificate encrypts traffic but is not automatically trusted by browsers; install/trust the certificate (or its local CA) on each client to avoid browser warnings and OIDC/API failures. Phase 2 additionally requires an externally reachable public IP, working inbound TCP 80/443 and a DNS name; CGNAT, ISP filtering or router policy can block it. Phase 1 is a practical local deployment and integration test, not proof that internet exposure will work.
 
 This is a proof-of-concept design, **not approval to expose real patient information**. A clinical deployment requires a separate security, privacy, authorization and operational review. NGINX, No-IP and TLS do not themselves provide application authorization.
 
@@ -40,21 +41,24 @@ The backend's `docs/SMARTONFHIR-SETUP-AND-INTEGRATION-GUIDE.md` describes the ex
 ## 3. Architecture
 
 ```text
-Browser
-  | HTTPS :443, hostname yourapp.ddns.net
+Phase 1 — local/LAN
+Browser on trusted LAN
+  | HTTPS :443 to https://192.168.10.115 (self-signed certificate)
   v
-Public IP / router or cloud firewall
-  | TCP 80 and 443 forwarded to Windows / Docker Desktop
+Windows host / Docker Desktop
+  | published TCP 443 (and optional TCP 80 redirect)
   v
 NGINX container on agentic-services_fhir-network
   |-- /smartapp/              static Vite build + SPA fallback
   |-- /fhir/..., /api/..., /ws/... --> fhir-server:8080
   |-- /.well-known/smart-configuration --> fhir-server:8080, if SMART enabled
-  |-- /realms/default/..., /resources/... --> keycloak:8080
-  `-- /.well-known/acme-challenge/  Certbot HTTP-01 validation on port 80
+  `-- /realms/default/..., /resources/... --> keycloak:8080
 
-No-IP updater --> No-IP DNS: updates hostname when public IP changes
-Certbot       --> Let's Encrypt: obtains and renews certificate in persistent storage
+Phase 2 — public, after Phase 1 acceptance
+Browser --> https://yourapp.ddns.net --> public IP/router :80/:443
+                                      --> Windows / Docker Desktop --> same NGINX
+No-IP updater --> DNS A/AAAA record when the public IP changes
+Certbot       --> Let's Encrypt HTTP-01 challenge on port 80; renews hostname cert
 ```
 
 The browser uses one HTTPS origin. NGINX forwards approved backend and identity paths over the Docker network. `localhost` inside NGINX means the NGINX container, **not** the FHIR or Keycloak container. Docker service names are internal addresses and must never appear in browser-facing discovery documents. If services are moved to another network or host, adapt the upstreams accordingly.
@@ -62,6 +66,15 @@ The browser uses one HTTPS origin. NGINX forwards approved backend and identity 
 The example uses HTTP on the local Docker bridge only for this single-host proof of concept; Docker network membership is not authentication or encryption. Across hosts or untrusted networks, use authenticated TLS with upstream certificate verification, including the correct server name; do not disable verification. Ensure backend and Keycloak trust forwarded headers only from the proxy, and restrict network membership.
 
 ## 4. Prerequisites and decisions
+
+### Phase 1: local/LAN
+
+1. Reserve `192.168.10.115` for the Windows host using a static address or DHCP reservation. It must be the Windows host's reachable LAN IPv4 address, not the WSL or container address.
+2. Confirm LAN clients can route to that address. Publish NGINX's port 443 from Docker Desktop and permit TCP 443 in Windows/Hyper-V firewall only for the intended LAN profile and clients. Do not configure router port forwarding for this phase.
+3. Generate a self-signed certificate whose SAN contains `IP:192.168.10.115`. Decide how the certificate or issuing local CA will be trusted on each browser/client. Do not expect a public CA to issue a certificate for this private LAN IP.
+4. Confirm the Docker network, backend service names, identity settings and required application features described below. Keep backend and database ports unavailable to the LAN unless separately required and protected.
+
+### Phase 2: public DDNS
 
 1. Register a free hostname with [No-IP](https://www.noip.com/) and retain control of the account and notification email. Free hostnames require [confirmation every 30 days](https://www.noip.com/support/knowledgebase/why-is-my-hostname-pending-deletion); configure an owner and reminders.
 2. Obtain a public IPv4 address, or a working public IPv6 setup. Confirm that DNS records point only to addresses that actually reach this host. A stale or unreachable AAAA record can break validation and some users' access.
@@ -72,7 +85,18 @@ The example uses HTTP on the local Docker bridge only for this single-host proof
 
 No-IP provides a hostname under a domain it controls, not ownership of a domain. Loss of the account or failure to confirm the hostname can interrupt service; if the hostname is later reassigned, stale clients could be redirected elsewhere. Use MFA where supported, monitor expiry and prefer an organization-controlled domain for production.
 
-## 5. DNS and network setup
+## 5. Network setup
+
+### 5.1 Phase 1: local/LAN access by Windows IP
+
+1. Verify the Windows host owns the reserved `192.168.10.115` address and that it is reachable from a second device on the intended LAN. A successful request from inside a container or WSL alone is not sufficient.
+2. Publish NGINX's TCP 443 port to the Windows host. Check Docker Desktop and Windows/Hyper-V firewall behavior, and permit access only from the intended LAN. Do not forward ports on the internet router at this stage.
+3. Start with an HTTPS-only listener if practical. If HTTP is also published, redirect it to `https://192.168.10.115`; do not serve application traffic over cleartext HTTP.
+4. Use a self-signed server certificate with an IP SAN for `192.168.10.115`. Distribute it securely and explicitly trust it on each test client, or issue the server certificate from a private local CA and trust that CA. If a browser warning is bypassed instead, record that as a test-only exception: it does not establish a trusted deployment, and browser APIs/OIDC redirects may still fail.
+5. Configure the app's public FHIR/API/SSE/OIDC URLs for the IP-based HTTPS origin, then verify Keycloak's issuer, redirect URIs, web origins, cookies and backend TLS trust. Use non-sensitive test data only.
+6. Confirm the service is not reachable from outside the LAN. Inspect router forwarding and externally test from a separate network; do not infer isolation merely from using a private IP.
+
+### 5.2 Phase 2: public Dynamic DNS and edge networking
 
 1. Create a DNS host in No-IP and select its supported free domain suffix. Record the full hostname and confirmation deadline.
 2. Configure **one** updater: either the router's No-IP integration or the [No-IP Linux Dynamic Update Client](https://www.noip.com/support/knowledgebase/install-linux-3-x-dynamic-update-client-duc). If the host is behind NAT, the published address must be the external IP, not its private address.
@@ -81,7 +105,7 @@ No-IP provides a hostname under a domain it controls, not ownership of a domain.
 5. Verify the A/AAAA answers from an external resolver and compare them with the actual public addresses. Test from a separate network, such as a mobile connection; local NAT loopback may not work.
 6. After an IP change, verify the updater publishes the new address, DNS answers converge, and external HTTPS works. A DNS change does not itself require a new certificate: the certificate is for the hostname.
 
-### 5.1 Hosting NGINX in WSL 2 on Windows
+### 5.3 Hosting NGINX in WSL 2 on Windows
 
 NGINX, Certbot and the SPA can run inside a Linux distribution under WSL 2. This is suitable for a proof of concept; for a continuously available public or clinical service, prefer a dedicated Linux server or VM with an appropriate operational and security review.
 
@@ -100,19 +124,21 @@ Internet --> router :80/:443 --> Windows host :80/:443
 6. **Dynamic DNS and upstreams:** No-IP must publish the router's public IP, never the WSL private IP. Prefer an updater on the router when available; if the updater runs in WSL, it shares the WSL lifecycle dependency. For NGINX installed directly in WSL, adapt the container-oriented upstream addresses and certificate/storage procedures in sections 6 and 7; verify how the chosen networking mode reaches the Docker-hosted services.
 7. **Client addresses:** A Windows TCP port proxy may cause NGINX to see the proxy address rather than the original internet client's address. Verify this before relying on IP-based rate limits, audit records or access controls; do not trust client-supplied forwarding headers as a workaround.
 
-From an external network, verify both HTTP-01 on port 80 and HTTPS on port 443, then repeat after Windows and WSL restarts. Confirm the WSL services, port forwarding, No-IP update and Certbot scheduler all recover without manual login.
+For Phase 2, verify HTTP-01 on port 80 and HTTPS on port 443 from an external network, then repeat after Windows and WSL restarts. Confirm the WSL services, port forwarding, No-IP update and Certbot scheduler all recover without manual login.
 
-### 5.2 Preferred Docker Desktop deployment
+### 5.4 Preferred Docker Desktop deployment
 
 1. Run NGINX as a separate Compose project connected to the existing Docker network as an **external** network, or add it to the existing project by an agreed configuration change. For the separate-project option, declare `agentic-services_fhir-network` as external and start the backend project first; Compose must not create or own a replacement network. Coordinate backend `compose down`/network recreation with NGINX. Do not edit the other repository or restart its services without agreement.
-2. Publish TCP `80:80` and `443:443` from NGINX to Windows, with an explicit appropriate host binding. Check Docker Desktop, Windows firewall, any Hyper-V firewall and router forwarding; verify actual external reachability. Docker Desktop publishes container ports through its own networking, so the separate WSL NAT `portproxy` procedure is normally unnecessary for these container ports. Check existing listeners before binding.
+2. **Phase 1:** publish TCP `443:443` from NGINX to Windows; publish port 80 only if an HTTP-to-HTTPS redirect is required. Restrict Windows/Hyper-V firewall access to the intended LAN. **Phase 2:** publish TCP `80:80` and `443:443` and allow router forwarding from the internet. Docker Desktop publishes container ports through its own networking, so the separate WSL NAT `portproxy` procedure is normally unnecessary for these container ports. Check existing listeners before binding.
 3. Inventory the current published backend ports. Remove their host mappings if not needed, or bind them to loopback where local administration requires access. Confirm the actual Docker Desktop version's loopback behavior and firewall rules, including IPv6, and test externally. Do not expose PostgreSQL, Redis, Keycloak admin, Ollama or direct backend ports to the internet. This change can affect existing local tools and must be coordinated with their owners.
-4. Persist the ACME challenge webroot and the **entire** `/etc/letsencrypt` directory in separate managed volumes; NGINX mounts both read-only, while Certbot can write to them. The full certificate directory is required because `live` files are symlinks to `archive`. Protect volumes, host access and backups; Docker administrators can access mounted secrets.
+4. **Phase 2 only:** persist the ACME challenge webroot and the **entire** `/etc/letsencrypt` directory in separate managed volumes; NGINX mounts both read-only, while Certbot can write to them. The full certificate directory is required because `live` files are symlinks to `archive`. Protect volumes, host access and backups; Docker administrators can access mounted secrets.
 5. Serve an immutable built SPA image or a read-only release mount and mount the NGINX configuration read-only. Use maintained, version-pinned NGINX and Certbot images and a documented update process. NGINX should have a restart policy such as `unless-stopped`; do not mount the Docker socket into an internet-facing container.
 6. Configure Docker Desktop to start in the intended environment, and verify whether its startup requires user sign-in. A container restart policy does not start Docker Desktop. Arrange and test startup after Windows reboot, including without an interactive login if required, and prevent sleep/hibernation where continuous availability is expected. Confirm what happens after a manual container stop.
 7. Check whether Docker Desktop's published-port proxy preserves the original client address before relying on IP-based controls or audit fields. Protect Docker Desktop/daemon administration and do not assume a bridge network prevents other local containers from connecting.
 
-The following is a **design fragment**, not a complete deployable Compose file. Pin reviewed image versions or digests and choose host paths and network names deliberately:
+Keep phase-specific Compose and NGINX configuration (or explicit Compose overrides) for TLS and port exposure. In the Phase 1 NGINX service, publish `443:443` only, mount `./deploy/certs` read-only at `/etc/nginx/tls`, and point the local server block at `/etc/nginx/tls/lan.crt` and `/etc/nginx/tls/lan.key`. Do not start Certbot or mount the Phase 2 certificate store in this profile. Phase 2 instead publishes ports 80 and 443, mounts the persistent Let's Encrypt directory read-only into NGINX, and enables the Certbot tool service.
+
+The following is a **Phase 2 design fragment**, not a complete deployable Compose file. Pin reviewed image versions or digests and choose host paths and network names deliberately:
 
 ```yaml
 services:
@@ -147,12 +173,25 @@ volumes:
   letsencrypt:
 ```
 
-Certbot is a one-shot tool in this design; a separately configured Windows scheduler runs it for renewal and reloads NGINX after a successful renewal. This fragment does not install a scheduler, populate the SPA or NGINX configuration, create the external network, or bootstrap a certificate.
+Certbot is only needed in Phase 2 and is a one-shot tool in this design; a separately configured Windows scheduler runs it for renewal and reloads NGINX after a successful renewal. Phase 1 uses the self-signed certificate mounted into NGINX and does not require Certbot, ACME volumes or public port 80. This fragment does not install a scheduler, populate the SPA or NGINX configuration, create the external network, or bootstrap either certificate.
 
 ## 6. Build configuration and deployment
 
-Create a deployment-specific, uncommitted production environment file in `fhirweb-spa` or provide equivalent environment values in the build pipeline. Example for the single-origin topology:
+Create a deployment-specific, uncommitted environment file in `fhirweb-spa` or provide equivalent build values. Build separate artifacts for each origin; changing the certificate or NGINX host name does not rewrite URLs embedded in the SPA.
 
+**Phase 1 — local/LAN origin:**
+```dotenv
+VITE_FHIR_BASE_URL=https://192.168.10.115/fhir
+VITE_AGENT_API_BASE_URL=https://192.168.10.115
+VITE_SSE_BASE_URL=https://192.168.10.115
+VITE_OIDC_AUTHORITY=https://192.168.10.115/realms/default
+VITE_OIDC_CLIENT_ID=fhir4java-web
+VITE_OIDC_REDIRECT_URI=https://192.168.10.115/smartapp/callback
+VITE_OIDC_SILENT_REDIRECT_URI=https://192.168.10.115/smartapp/silent-renew
+VITE_OIDC_POST_LOGOUT_REDIRECT_URI=https://192.168.10.115/smartapp/login
+```
+
+**Phase 2 — public hostname origin:**
 ```dotenv
 VITE_FHIR_BASE_URL=https://yourapp.ddns.net/fhir
 VITE_AGENT_API_BASE_URL=https://yourapp.ddns.net
@@ -164,7 +203,7 @@ VITE_OIDC_SILENT_REDIRECT_URI=https://yourapp.ddns.net/smartapp/silent-renew
 VITE_OIDC_POST_LOGOUT_REDIRECT_URI=https://yourapp.ddns.net/smartapp/login
 ```
 
-These are placeholders, not actual service addresses. Select the real FHIR base path and tenant configuration. In particular, `src/services/fhir/webhookService.ts` derives its API origin by removing a trailing `/fhir`; a tenant-qualified FHIR path such as `/fhir/r5/<tenant>` will not be stripped by that code. Verify the resulting webhook URL and fix or explicitly exclude that feature before deployment.
+These are examples, not actual service addresses. Replace the Phase 2 hostname and select the real FHIR base path and tenant configuration. In particular, `src/services/fhir/webhookService.ts` derives its API origin by removing a trailing `/fhir`; a tenant-qualified FHIR path such as `/fhir/r5/<tenant>` will not be stripped by that code. Verify the resulting webhook URL and fix or explicitly exclude that feature before deployment.
 
 Configure other feature-specific `VITE_*` settings as needed, including any harmonizer endpoint overrides, tenant ID, SMART client ID and STT provider. Do not leave an HTTP URL or localhost fallback for a browser-facing production dependency. An HTTPS SPA cannot safely call an HTTP API from the browser; use HTTPS for external services or route them through the same-origin proxy.
 
@@ -183,9 +222,28 @@ Deploy the **contents** of `dist/` as `smartapp/` in a versioned release. For th
 
 ### 7.1 Certificate bootstrap
 
-Use [Certbot](https://certbot.eff.org/instructions) with Let's Encrypt's HTTP-01 challenge. The preferred design uses the one-shot Certbot container and shared persistent volumes in section 5.2. HTTP-01 requires public port 80, including for renewals. DNS-01 is an alternative if HTTP-01 cannot be used, but unattended renewal requires a DNS API integration supported by the selected No-IP account and ACME client; verify that separately.
+#### Phase 1: self-signed certificate for the LAN IP
 
-Before a certificate exists, configure an HTTP-only NGINX server for the hostname. It must serve `/.well-known/acme-challenge/` from a dedicated webroot and may redirect other paths to HTTPS only once HTTPS is ready. Test NGINX configuration and reload it. Confirm a test file under the challenge webroot is reachable from outside.
+Create a self-signed certificate with an IP SAN; a Common Name by itself is insufficient for modern browser hostname validation. For example, with OpenSSL:
+
+```bash
+mkdir -p deploy/certs
+openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout deploy/certs/lan.key \
+  -out deploy/certs/lan.crt \
+  -subj "/CN=192.168.10.115" \
+  -addext "subjectAltName=IP:192.168.10.115"
+```
+
+Treat `lan.key` as a private key: restrict host filesystem permissions, do not commit it, and mount it read-only into NGINX. Configure the local HTTPS server to use these files. Install and trust the certificate on test clients before relying on OIDC, `fetch`, SSE or WebSocket behavior. A browser warning bypass is not an acceptable production trust configuration. A locally trusted CA that signs an IP-SAN server certificate is easier to renew across multiple clients, but requires protecting and distributing the CA root; never install the CA private key on clients.
+
+The certificate's one-year validity is an example, not a renewal policy. Track expiry and replace the certificate before it expires. This certificate is only for the LAN IP; it is not valid for the later No-IP hostname and must not be used for Phase 2.
+
+#### Phase 2: publicly trusted hostname certificate
+
+Use [Certbot](https://certbot.eff.org/instructions) with Let's Encrypt's HTTP-01 challenge. The preferred design uses the one-shot Certbot container and shared persistent volumes in section 5.4. HTTP-01 requires public port 80, including for renewals. DNS-01 is an alternative if HTTP-01 cannot be used, but unattended renewal requires a DNS API integration supported by the selected No-IP account and ACME client; verify that separately.
+
+Before a public certificate exists, configure an HTTP-only NGINX server for the hostname. It must serve `/.well-known/acme-challenge/` from a dedicated webroot and may redirect other paths to HTTPS only once HTTPS is ready. Test NGINX configuration and reload it. Confirm a test file under the challenge webroot is reachable from outside. This HTTP-01 bootstrap is not needed for Phase 1.
 
 Example challenge mapping; the shared volume at `/var/lib/letsencrypt` must be writable by Certbot and readable by NGINX:
 
@@ -213,6 +271,8 @@ docker compose run --rm certbot certonly --webroot -w /var/lib/letsencrypt -d yo
 Follow the interactive registration and terms prompts. Certbot places the certificate and key in its managed `live/<hostname>/` directory inside the shared volume. Protect the private key and Certbot account files; never commit or distribute them. Then configure HTTPS and the HTTP redirect, test with `docker compose exec -T nginx nginx -t`, and reload NGINX. Do not start with the HTTPS configuration before the certificate exists.
 
 ### 7.2 HTTPS and application routing
+
+Use the same reviewed application-routing policy in both phases, but keep stage-specific TLS and host configuration: Phase 1's NGINX server uses `server_name 192.168.10.115` and the self-signed IP certificate; Phase 2 uses the registered hostname and its Let's Encrypt certificate. Do not configure the public redirect or ACME challenge as a prerequisite for the local-only deployment. Avoid publishing both origins as interchangeable aliases unless Keycloak, the app's exact redirect URIs and backend issuer validation are explicitly configured and tested for both.
 
 Routing is based on the **API Endpoint Reference** in `agentic-services/docs/2026-01-18-FHIR4JAVA-IMPLEMENTATION-PLAN.md`: a 2026-12-05 snapshot of 70 controllers and 347 HTTP endpoint mappings. Reconcile this inventory with the deployed backend and SPA whenever endpoints change; it is not evidence that each endpoint is authenticated or safe to expose.
 
@@ -452,21 +512,34 @@ Use current supported NGINX and OS security updates, TLS 1.2/1.3 and restrictive
 
 ### 7.3 Renewal
 
-Configure a Windows scheduled task or another reliable host scheduler to run `docker compose run --rm certbot renew` against the same project and volumes. After a successful renewal, run `docker compose exec -T nginx nginx -t` and, only if it succeeds, `docker compose exec -T nginx nginx -s reload` so NGINX serves the new certificate. Reloading after every successful renewal check is acceptable if the scheduler cannot distinguish renewal from no-op. Give the scheduler only the required host permissions; do not mount the Docker socket into Certbot or NGINX. Ensure Docker Desktop and NGINX are running when it executes, and monitor failures. Test with `docker compose run --rm certbot renew --dry-run` followed by the same test-and-reload sequence. A dry run uses a staging certificate and does not replace the live certificate; independently confirm the served certificate changes after an actual renewal.
+This section applies only to Phase 2. Configure a Windows scheduled task or another reliable host scheduler to run `docker compose run --rm certbot renew` against the same project and volumes. After a successful renewal, run `docker compose exec -T nginx nginx -t` and, only if it succeeds, `docker compose exec -T nginx nginx -s reload` so NGINX serves the new certificate. Reloading after every successful renewal check is acceptable if the scheduler cannot distinguish renewal from no-op. Give the scheduler only the required host permissions; do not mount the Docker socket into Certbot or NGINX. Ensure Docker Desktop and NGINX are running when it executes, and monitor failures. Test with `docker compose run --rm certbot renew --dry-run` followed by the same test-and-reload sequence. A dry run uses a staging certificate and does not replace the live certificate; independently confirm the served certificate changes after an actual renewal.
 
-Monitor certificate expiry and renewal failures; do not depend solely on the scheduler existing. Keep port 80 and the challenge mapping available. No-IP's 30-day confirmation and the Let's Encrypt certificate renewal are **separate** obligations.
+Monitor certificate expiry and renewal failures; do not depend solely on the scheduler existing. Keep public port 80 and the challenge mapping available. No-IP's 30-day confirmation and the Let's Encrypt certificate renewal are **separate** obligations. Phase 1's self-signed certificate has a separate manual replacement and client-trust update process.
 
 ## 8. Identity and backend integration
 
-1. **Keycloak public issuer:** Configure and verify the Keycloak 25 instance behind NGINX so browser-facing discovery and issued tokens consistently use `https://yourapp.ddns.net/realms/default`. The backend guide says its current `start-dev` setup can derive issuer URLs from each request and that `KC_HOSTNAME_URL` may be ignored; do not assume setting that variable fixes it. Select and test the version-appropriate hostname and trusted proxy-header settings, with NGINX overwriting forwarded headers. Review `start-dev`, demo clients, credentials and admin exposure before public access; the example is not a production Keycloak configuration.
+1. **Keycloak issuer per phase:** For Phase 1, browser-facing discovery and issued tokens must consistently use `https://192.168.10.115/realms/default`; for Phase 2, they must use `https://yourapp.ddns.net/realms/default`. The backend guide says its current `start-dev` setup can derive issuer URLs from each request and that `KC_HOSTNAME_URL` may be ignored; do not assume setting that variable fixes it. Select and test the version-appropriate hostname and trusted proxy-header settings, with NGINX overwriting forwarded headers. Review `start-dev`, demo clients, credentials and admin exposure before public access; the example is not a production Keycloak configuration.
 2. **SPA client:** Configure `fhir4java-web` as a public authorization-code client with PKCE S256 and no client secret. Register exact HTTPS callback `/smartapp/callback`, silent renewal `/smartapp/silent-renew`, post-logout `/smartapp/login` and the public web origin. The backend guide's `/smartapp/silent-callback` is an example for a different client implementation; use this SPA's actual routes. Verify the existing realm's configuration rather than assuming edits to `realm-export.json` are reapplied to an already imported realm.
-3. **Backend issuer and discovery:** Set `OAUTH2_PUBLIC_ISSUER_URI` to the same public issuer for browser token validation. The tenant-aware validator obtains discovery from the tenant's configured issuer and fetches the returned JWKS URI; ensure both are reachable from the backend container with normal certificate verification, including when a public hostname resolves back to the same desktop. Use an approved internal routing or DNS approach if the router lacks NAT loopback, while retaining the public `iss`. Verify tenant configuration, discovery metadata and JWKS connectivity end to end; a public-issuer override alone does not ensure key retrieval works.
+3. **Backend issuer and discovery:** Set `OAUTH2_PUBLIC_ISSUER_URI` to the issuer for the active phase. The tenant-aware validator obtains discovery from the tenant's configured issuer and fetches the returned JWKS URI; ensure both are reachable from the backend container with normal certificate verification. In Phase 1, the backend must trust the local certificate/CA when fetching the IP-based issuer metadata and JWKS; do not disable certificate verification. In Phase 2, verify public-hostname reachability from the backend, including when it resolves back to the same desktop. Use an approved internal routing or DNS approach if the router lacks NAT loopback, while retaining the public `iss`. Verify tenant configuration, discovery metadata and JWKS connectivity end to end; a public-issuer override alone does not ensure key retrieval works.
 4. **SMART discovery:** If SMART is required, configure `KEYCLOAK_ISSUER_URI`, `KEYCLOAK_AUTH_ENDPOINT`, `KEYCLOAK_TOKEN_ENDPOINT` and `KEYCLOAK_JWK_SET_URI` so the backend's public `/.well-known/smart-configuration` advertises the intended HTTPS endpoints. These settings are also referenced by other backend OAuth configuration, so assess their effect on internal validation before changing them. Register `/smartapp/launch` and any required redirect URLs with the EHR/FHIR authorization server and test the complete launch. The bundled SPA `public/.well-known/smart-configuration.json` is a separate example and is not the backend's production discovery document.
-5. **Issuer migration and roles:** The backend guide states user identity is keyed by tenant, OAuth issuer and subject; changing the issuer can create a new user without the old RBAC grants. Before switching, inventory users, tenant issuer settings and grants, back up configuration/data and agree a rollback and migration procedure. Reconcile or provision users and grants through approved backend administration methods, preserving intended patient bindings; do not merge identities based on username alone. Backend database roles enforce access, while Keycloak realm roles are also used by this SPA's UI guards. Verify both sides and patient-specific scope enforcement with positive and negative tests.
+5. **Issuer migration and roles:** Moving from the Phase 1 IP issuer to the Phase 2 hostname issuer changes the OIDC `iss` value. The backend guide states user identity is keyed by tenant, OAuth issuer and subject; changing the issuer can create a new user without the old RBAC grants. Before switching, inventory users, tenant issuer settings and grants, back up configuration/data and agree a rollback and migration procedure. Reconcile or provision users and grants through approved backend administration methods, preserving intended patient bindings; do not merge identities based on username alone. Backend database roles enforce access, while Keycloak realm roles are also used by this SPA's UI guards. Verify both sides and patient-specific scope enforcement with positive and negative tests.
 6. **Realm attributes and sessions:** Check that the existing Keycloak realm's user profile and protocol mappers preserve required `patient_id`, `fhir_scopes` and `fhir_user` attributes/claims as applicable. Review token/session lifetimes and confirm silent renewal and logout with the actual browser and Keycloak settings. Restrict the guide's administrative/provisioning clients and endpoints.
 7. Verify FHIR and agent requests carry the expected bearer token and tenant context; the backend must validate them. Same-origin proxying avoids browser CORS for these proxied calls, but it does not replace authentication or authorization. Verify SSE stays open without buffering and reconnects. For realtime STT, forward WebSocket upgrades, use `wss://`, preserve ticket authentication, and test microphone permissions in a trusted HTTPS browser context.
 
 ## 9. Verification and acceptance
+
+### Phase 1: local/LAN acceptance
+
+1. From a second device on the intended LAN, `https://192.168.10.115/smartapp/` loads with the explicitly trusted certificate; the certificate SAN matches the IP and no certificate warning is bypassed.
+2. The SPA build contains the IP-based HTTPS API and OIDC URLs, with no unintended localhost URL or secret. Browser developer tools show no mixed-content, CORS or certificate errors.
+3. Refresh `/smartapp/login`, `/smartapp/callback` and a nested route without a server 404. Missing assets and `.map` files return 404; paths outside the intended application and API surface do not return the SPA.
+4. Login, callback, silent renewal where supported, logout and session expiry behave correctly. If in scope, complete SMART launch with a test authorization server.
+5. With authorized test accounts and non-sensitive data, exercise FHIR reads/writes, agent API calls and tenant boundaries. Unauthenticated and unauthorized API calls fail at the backend; direct backend access is unavailable to LAN clients.
+6. If enabled, verify SSE delivery/reconnect and a complete WebSocket voice session. Confirm backend trust of the local certificate for issuer metadata/JWKS without disabling TLS verification.
+7. Verify only intended LAN clients can reach NGINX; confirm public access fails and no router port forwarding has been enabled. Verify Windows reboot, Docker Desktop startup, NGINX restart and upstream resolution after backend container recreation.
+8. Document the self-signed certificate expiry and replacement process, certificate distribution/client trust, release rollback and service recovery. Use the `192.168.10.115` address reservation to prevent address drift.
+
+### Phase 2: public DDNS acceptance
 
 Perform checks from an external network using non-sensitive test data:
 
@@ -483,7 +556,14 @@ Perform checks from an external network using non-sensitive test data:
 11. For Docker Desktop, verify the external network and upstream resolution after backend container recreation; test Windows reboot, Docker Desktop startup, NGINX restart and scheduled renewal without relying on an interactive login if unattended operation is required. Confirm direct backend, database, Redis and Keycloak admin access is blocked externally, and verify any IP-based controls see the expected client address.
 12. Check public Keycloak discovery and token `iss`, tenant discovery and JWKS retrieval from the backend, SMART discovery if enabled, and user/role/patient bindings after issuer migration. Confirm an existing user retains intended access and cannot access another tenant or patient's data.
 
-Useful read-only checks, with the example hostname replaced:
+Useful read-only checks for Phase 1:
+
+```bash
+curl -I https://192.168.10.115/smartapp/
+docker compose exec -T nginx nginx -t
+```
+
+Useful read-only checks for Phase 2, with the example hostname replaced:
 
 ```bash
 dig +short A yourapp.ddns.net
@@ -496,10 +576,12 @@ docker compose run --rm certbot renew --dry-run
 
 ## 10. Operations and unresolved decisions
 
-- **Ownership:** assign named operators for No-IP confirmation, DNS updates, certificate monitoring, OS/NGINX patching and incident response.
+- **Phase 1 ownership:** assign responsibility for the Windows IP reservation, firewall scope, self-signed certificate expiry/trust distribution, Docker Desktop startup, OS/NGINX patching and incident response.
+- **Phase 2 ownership:** assign named operators for No-IP confirmation, DNS updates, public certificate monitoring, OS/NGINX patching and incident response.
 - **Recovery:** document recovery for a lapsed hostname, expired certificate, failed updater, changed public IP, upstream outage and rollback. Treat hostname loss as a possible security incident, not merely downtime.
 - **Backups:** protect and back up deployment configuration and certificate/account material according to the host's security policy; do not back up secrets into the repository.
-- **Before implementation:** confirm public hostname, Docker Desktop startup/network mode, Compose project/network ownership, NAT/firewall access, FHIR base path, Keycloak proxy and issuer settings, user/role migration, feature scope, data classification and whether a shared free hostname is acceptable. Resolve the observed Keycloak health-check defect and establish backend readiness.
+- **Before Phase 1:** confirm the Windows host retains `192.168.10.115`, Docker Desktop startup/network mode, Compose project/network ownership, LAN firewall scope, FHIR base path, local certificate trust, Keycloak issuer settings, feature scope and backend readiness.
+- **Before Phase 2:** additionally confirm public hostname, public IP reachability, router/firewall access, Keycloak proxy and issuer settings, user/role migration, data classification and whether a shared free hostname is acceptable. Resolve the observed Keycloak health-check defect before public exposure.
 
 ## References
 
