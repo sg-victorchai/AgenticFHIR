@@ -214,12 +214,67 @@ Follow the interactive registration and terms prompts. Certbot places the certif
 
 ### 7.2 HTTPS and application routing
 
-The following is a **reference configuration**, not a drop-in production security policy. Place the `map` in NGINX's `http` context and the server blocks in an included site file. Substitute the hostname and verify Docker service names and backend policy. Remove or adapt proxy locations for features not deployed. Configure an IPv6 listener only when IPv6 is intentionally provisioned and tested.
+Routing is based on the **API Endpoint Reference** in `agentic-services/docs/2026-01-18-FHIR4JAVA-IMPLEMENTATION-PLAN.md`: a 2026-12-05 snapshot of 70 controllers and 347 HTTP endpoint mappings. Reconcile this inventory with the deployed backend and SPA whenever endpoints change; it is not evidence that each endpoint is authenticated or safe to expose.
+
+The selected scope is the **full SPA, including administrative and persona-authoring features**, with backend-enforced roles, tenant boundaries and patient permissions. Internet reachability does not mean anonymous access. MCP and A2A are optional authenticated integrations, disabled in the reference configuration until explicitly enabled and verified. Internal mission callbacks are not part of the public interface.
+
+#### Route coverage and exposure
+
+| Surface | Paths from the endpoint reference | Routing and access requirement |
+|---|---|---|
+| SPA | `/smartapp/` and nested browser routes | Static files and HTML fallback, including OIDC callbacks. |
+| Core FHIR and Bundles | `/fhir`, `/fhir/...`, including versioned `r5`/`r4b` forms | Preserve the complete path and HTTP method. The exact `/fhir` route is required for unversioned batch/transaction POSTs; do not redirect it to `/fhir/`. |
+| Metadata, conformance, terminology and operations | `/fhir/metadata`, versioned metadata, conformance/terminology resources, `$operation` paths and `$export` jobs | Covered by FHIR routing, but backend authorization must separately constrain bulk export, writes and sensitive operations. |
+| Search and commands | `/api/terminology/...`, `/api/ai/...`, `/api/command` | Authenticated operations with appropriate tenant, resource and execution permissions. |
+| Async jobs, events and subscriptions | `/api/batch/...`, `/api/events/...`, `/api/webhooks`, `/api/webhooks/...`, `/api/subscription/...` | Apply ownership/role checks. Webhook destinations require outbound-network controls; administrative subscription operations are not ordinary-user permissions. |
+| Pipeline execution and review | `/api/datapipeline`, `/api/datapipeline/...`, `/api/persona/DataPipelinePersona/...`, `/api/personas/...` | Include execution, status, feedback, review, imports, missions and source/output retrieval. Enforce execution ownership and review permissions. |
+| Persona snapshots | `/api/snapshot/{personaId}/$export`, `/api/snapshot/{personaId}/$import` | Require snapshot export/import permissions and validate the claimed PHI filtering before enabling export. |
+| Agent/persona runtime | `/api/agent/execute`, `/api/agent/execute/stream`, `/api/agent/AgentPersona...`, `/api/agent/AgentMission...`, `/api/agent/ExecutionTrace` | Include persona lifecycle, missions, cancellation and traces, restricted by role and ownership. |
+| Human intervention | `/api/agent/AgentInterventionRequest...` | Allow authorized users to view/respond to interventions; enforce assignment and tenant checks. |
+| Internal mission callbacks | `/api/agent/AgentMission/{id}/heartbeat`, `/checkpoint`, `/complete` | Deny through public NGINX, including trailing-slash forms. Running mission containers must use a private backend route with their own authentication. The persona-read path is shared with the SPA and still requires backend caller authorization. |
+| Agent Builder and onboarding | `/api/agentbuilder/...`, `/api/sessions/service-onboarding...` | Include authoring sessions, experiments, evaluations, lifecycle actions, plugin administration, STT configuration and WebSocket tickets. Authoring/admin permissions must be enforced server-side. |
+| Administration and sandbox | `/api/admin/...` families listed in the map below | Include users, roles, policies, tenants, operation groups, resource attributes, SMART registration, data assets/sources/rules/mappings, templates, triggers, credentials inventory, registries, embeddings, subscription topics, personas and service-change-set/sandbox workflows. Each operation requires its corresponding backend permission. |
+| Current-user capabilities | `/api/admin/me/capabilities`, `/api/admin/me/operation-groups` | Authenticated self-service capability discovery; the `/admin/` name alone does not define the caller's permissions. |
+| SMART app catalog and launch | `/api/smart-apps`, `/api/smart-apps/...` | Backend-authorized catalog, deletion and launch operations. |
+| Audit | `/api/audit/events...` | Restrict access to authorized audit viewers and the intended tenant/user scope. |
+| Optional A2A | `/.well-known/agents`, `/.well-known/agent/{personaId}`, `/api/a2a/tasks...` | Enable discovery and task routes together only for an approved authenticated integration; apply task ownership and execution permissions. |
+| Optional MCP | `/api/mcp`, `/api/mcp/message`, `/mcp/tools/{toolName}` | Require integration authentication and per-tool authorization. Direct tool invocation is not made safe by hiding the SPA UI. |
+| Realtime voice | `/ws/agentbuilder/stt` | Exact WebSocket route with upgrade forwarding and short-lived ticket authentication; do not expose every `/ws/` path. |
+| SMART discovery and Keycloak | `/.well-known/smart-configuration`, `/realms/default/...`, `/resources/...` | Deliberate public discovery/login endpoints. These are separate from privileged application APIs and must advertise the public HTTPS origin. Keycloak `/admin/`, health and management routes remain unavailable publicly. |
+
+#### Reference NGINX configuration
+
+The following is a **reference configuration**, not a drop-in production security policy. Place both `map` blocks in NGINX's `http` context and the server blocks in an included site file. Substitute the hostname and verify Docker service names and backend policy. Remove or adapt proxy locations for features not deployed. Configure an IPv6 listener only when IPv6 is intentionally provisioned and tested.
+
+The API map permits inventoried route families, not every possible path under `/api/`. It is not a method-level authorization policy: the backend must reject unsupported methods and unauthorized operations, including new endpoints added within an allowed family. Public deployment is blocked until those checks are verified.
 
 ```nginx
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
+}
+
+map $uri $public_api_route {
+    default 0;
+
+    # Internal callbacks must precede the broader agent-family rules.
+    ~^/api/agent/AgentMission/[^/]+/(?:heartbeat|checkpoint|complete)/?$ 0;
+
+    /api/command 1;
+    ~^/api/(?:terminology|ai|batch|events|webhooks|subscription|datapipeline|personas|snapshot|agentbuilder|smart-apps)(?:/|$) 1;
+    ~^/api/persona/DataPipelinePersona(?:/|$) 1;
+    ~^/api/sessions/service-onboarding(?:/|$) 1;
+    ~^/api/agent/execute(?:/stream)?$ 1;
+    ~^/api/agent/AgentPersona(?:/[^/]+(?:/(?:AgentMission|\$(?:promote|activate|parameters)))?)?$ 1;
+    ~^/api/agent/AgentMission(?:/[^/]+(?:/(?:events|\$cancel))?)?$ 1;
+    ~^/api/agent/(?:AgentInterventionRequest(?:/[^/]+)?|ExecutionTrace)$ 1;
+    ~^/api/audit/events(?:/|$) 1;
+    ~^/api/admin/(?:embeddings|subscription-topics|service-change-sets|smart-apps|tenants|users|roles|policies|operation-groups|resources|data-assets|data-sources|email-templates|event-triggers|outbound-credentials|personas|registries)(?:/|$) 1;
+    ~^/api/admin/me/(?:capabilities|operation-groups)$ 1;
+
+    # Optional: uncomment only after integration authentication is verified.
+    # ~^/api/a2a/tasks(?:/|$) 1;
+    # ~^/api/mcp(?:/message)?$ 1;
 }
 
 server {
@@ -273,7 +328,15 @@ server {
         try_files $uri $uri/ /smartapp/index.html;
     }
 
-    # Illustrative only: review the API surface and backend authorization first.
+    # Preserve POST /fhir for unversioned batch/transaction Bundles.
+    location = /fhir {
+        proxy_pass http://fhir-server:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
     location /fhir/ {
         proxy_pass http://fhir-server:8080;
         proxy_set_header Host $host;
@@ -283,6 +346,7 @@ server {
     }
 
     location /api/ {
+        if ($public_api_route = 0) { return 404; }
         proxy_pass http://fhir-server:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -290,9 +354,12 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    location = /api/events/stream {
+    # GET and POST streaming endpoints; do not buffer SSE responses.
+    location ~ "^/api/(?:events/stream|datapipeline/[^/]+/events|a2a/tasks/[^/]+/(?:events|subscribe)|agent/(?:execute/stream|AgentMission/[^/]+/events)|agentbuilder/sessions/[^/]+/messages|sessions/service-onboarding/[^/]+/(?:messages|stream)|mcp(?:/message)?)$" {
+        if ($public_api_route = 0) { return 404; }
         proxy_pass http://fhir-server:8080;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -301,7 +368,7 @@ server {
         proxy_read_timeout 1h;
     }
 
-    location /ws/ {
+    location = /ws/agentbuilder/stt {
         proxy_pass http://fhir-server:8080;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -345,7 +412,37 @@ server {
 }
 ```
 
-The example preserves incoming paths because `proxy_pass` has no URI suffix. It uses Keycloak at the origin root, so its public issuer is `https://yourapp.ddns.net/realms/default`, **not** the Azure guide's `/auth/realms/default` example. Verify the Keycloak version's reverse-proxy and hostname options, and which realm/resource routes are needed. Do not expose `/admin/` through this server. The `/api/` and `/fhir/` prefixes may expose more operations than the SPA needs; inventory them and narrow the routes or enforce backend policy before internet access. Set proxy timeouts and upload limits based on measured application needs. Validate that backend-generated redirects, FHIR pagination links, cookies and absolute URLs use the external HTTPS origin. Forwarded headers must not permit direct clients to spoof trusted identity or scheme.
+The example preserves incoming paths because `proxy_pass` has no URI suffix. It uses Keycloak at the origin root, so its public issuer is `https://yourapp.ddns.net/realms/default`, **not** the Azure guide's `/auth/realms/default` example. Verify the Keycloak version's reverse-proxy and hostname options, and which realm/resource routes are needed. Keycloak `/admin/` stays closed; application `/api/admin/...` is intentionally available for the full SPA, subject to backend authorization. Neither the route map nor a browser-side role guard authenticates callers.
+
+The streaming location covers resource events, pipeline events, A2A task subscriptions, agent execution/mission events, authoring messages, service-onboarding messages/reconnects and MCP transport. The API map still denies optional A2A/MCP requests until enabled. Subscription info and acknowledgement routes under `/api/events/stream/{id}` are ordinary API requests, not the long-lived resource stream. The one-hour read timeout is an idle timeout between upstream reads, not a promise that streams survive indefinitely; verify heartbeats, expiry and reconnection.
+
+To enable A2A, uncomment its API map entry and add the following discovery location inside the HTTPS server. To enable MCP, uncomment its API map entry and add the direct-tool location only if direct HTTP tool invocation is required. These examples assume backend integration authentication and authorization have been verified, including on discovery and tool routes. If that authentication is not implemented, leave the routes disabled. Do not expose all of `/.well-known/` or `/mcp/`.
+
+```nginx
+# Optional A2A discovery.
+location ~ "^/[.]well-known/(?:agents|agent/[^/]+)$" {
+    limit_except GET { deny all; }
+    proxy_pass http://fhir-server:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
+# Optional direct MCP tool invocation.
+location ~ "^/mcp/tools/[^/]+$" {
+    limit_except POST { deny all; }
+    proxy_pass http://fhir-server:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Set proxy timeouts and upload limits based on measured application needs, including document imports and long-running non-streaming agent operations. Validate that backend-generated redirects, FHIR pagination links, cookies and absolute URLs use the external HTTPS origin. Forwarded headers must not permit direct clients to spoof trusted identity or scheme.
+
+Before public access, exercise the route matrix with non-sensitive data: full SPA admin/authoring workflows with permitted roles, negative role/tenant/patient tests, exact `POST /fhir` and versioned Bundle requests, every enabled GET/POST stream and voice upgrades. Confirm unknown API families, internal heartbeat/checkpoint/complete callbacks, other WebSocket paths and disabled integrations return 404 at NGINX. When integrations are enabled, verify anonymous and insufficiently privileged requests are rejected by the backend. Do not route internal mission callbacks through the public hostname to work around a failed container-to-backend connection.
 
 NGINX commonly resolves static upstream service names when its configuration loads. A recreated backend container can receive a new IP; verify reconnection after recreation and arrange an NGINX reload/restart or a tested dynamic DNS resolution strategy. The shared network must exist and the upstream names must resolve when NGINX starts.
 
