@@ -1,0 +1,17 @@
+server {
+    listen 8443 ssl;
+    server_name ${WAN_PUBLIC_IP};
+    ssl_certificate /etc/nginx/tls/lan.crt;
+    ssl_certificate_key /etc/nginx/tls/lan.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
+
+    if ($host != ${WAN_PUBLIC_IP}) { return 444; }
+
+    location = /connection-test {
+        default_type text/plain;
+        return 200 "Connection successful\n";
+    }
+
+    location / { return 404; }
+}

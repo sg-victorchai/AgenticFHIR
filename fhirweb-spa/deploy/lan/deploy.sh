@@ -11,15 +11,27 @@ COMPOSE=(docker compose -p agenticfhir-lan -f "$SCRIPT_DIR/compose.yaml")
 fail() { echo "Error: $*" >&2; exit 1; }
 
 make_certificate() {
+  local public_ip="${LAN_PUBLIC_IP:-}" octet
+  local -a octets
+  [[ "$public_ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] ||
+    fail "Set LAN_PUBLIC_IP to the public IPv4 address to include in the certificate."
+  IFS=. read -r -a octets <<< "$public_ip"
+  for octet in "${octets[@]}"; do
+    [[ ! "$octet" =~ ^0[0-9]+$ ]] && (( 10#$octet <= 255 )) ||
+      fail "LAN_PUBLIC_IP must be a valid dotted-decimal IPv4 address."
+  done
+  [[ "$public_ip" != "192.168.10.115" ]] ||
+    fail "LAN_PUBLIC_IP must differ from the LAN IP."
   mkdir -p "$(dirname "$LAN_CERT_DIR")"
   mkdir -m 700 "$LAN_CERT_DIR" || fail "Certificate directory already exists: $LAN_CERT_DIR"
   (
     umask 077
     openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
       -keyout "$LAN_CERT_DIR/lan.key" -out "$LAN_CERT_DIR/lan.crt" \
-      -subj "/CN=192.168.10.115" -addext "subjectAltName=IP:192.168.10.115"
+      -subj "/CN=AgentiFHIR-Web/O=FHIR4Java Organization" \
+      -addext "subjectAltName=IP:192.168.10.115,IP:$public_ip"
   )
-  openssl x509 -in "$LAN_CERT_DIR/lan.crt" -noout -dates -ext subjectAltName -fingerprint -sha256
+  openssl x509 -in "$LAN_CERT_DIR/lan.crt" -noout -subject -dates -ext subjectAltName -fingerprint -sha256
   echo "Trust lan.crt on clients and the backend; never distribute lan.key."
 }
 

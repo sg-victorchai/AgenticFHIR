@@ -8,6 +8,31 @@ import { spawnSync } from 'node:child_process';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
+test('certificate generation includes both IPs and subject without overwriting existing files', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fhirweb-lan-cert-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const certDir = join(root, 'certs');
+  const env = {
+    ...process.env,
+    LAN_DEPLOY_DIR: join(root, 'deployment'),
+    LAN_CERT_DIR: certDir,
+    LAN_PUBLIC_IP: '203.0.113.42',
+  };
+  const generate = (overrides = {}) => spawnSync('bash', [join(scriptDir, 'deploy.sh'), 'certificate'], {
+    env: { ...env, ...overrides }, encoding: 'utf8',
+  });
+  const result = generate();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /CN\s*=\s*AgentiFHIR-Web/);
+  assert.match(result.stdout, /O\s*=\s*FHIR4Java Organization/);
+  assert.match(result.stdout, /IP Address:192\.168\.10\.115/);
+  assert.match(result.stdout, /IP Address:203\.0\.113\.42/);
+  const certificate = readFileSync(join(certDir, 'lan.crt'), 'utf8');
+  assert.notEqual(generate().status, 0);
+  assert.equal(readFileSync(join(certDir, 'lan.crt'), 'utf8'), certificate);
+  assert.notEqual(generate({ LAN_CERT_DIR: join(root, 'bad'), LAN_PUBLIC_IP: '256.0.0.1' }).status, 0);
+});
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'fhirweb-lan-test-'));
   const spa = join(root, 'spa');

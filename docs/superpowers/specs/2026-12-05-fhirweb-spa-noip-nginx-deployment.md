@@ -87,7 +87,7 @@ Separate profiles make the deployment settings repeatable; they **do not** by th
 
 1. Reserve `192.168.10.115` for the Windows host using a static address or DHCP reservation. It must be the Windows host's reachable LAN IPv4 address, not the WSL or container address.
 2. Confirm LAN clients can route to that address. Publish NGINX's port 443 from Docker Desktop and permit TCP 443 in Windows/Hyper-V firewall only for the intended LAN profile and clients. Do not configure router port forwarding for this phase.
-3. Generate a self-signed certificate whose SAN contains `IP:192.168.10.115`. Decide how the certificate or issuing local CA will be trusted on each browser/client. Do not expect a public CA to issue a certificate for this private LAN IP.
+3. Generate a self-signed certificate whose SAN contains `IP:192.168.10.115` and the operator-supplied public IPv4 address. Decide how the certificate or issuing local CA will be trusted on each browser/client. Do not expect a public CA to issue a certificate for this private LAN IP.
 4. Confirm the Docker network, backend service names, identity settings and required application features described below. Keep backend and database ports unavailable to the LAN unless separately required and protected.
 
 ### Phase 2: public DDNS
@@ -280,26 +280,27 @@ mkdir -p "$HOME/.local/share/agenticfhir"
 mkdir -m 700 "$HOME/.local/share/agenticfhir/lan-certs"
 ```
 
-2. **Generate the key and certificate.** Proceed only if the directory was newly created; OpenSSL can overwrite existing output files. The IP must be an IP subject alternative name (SAN); a Common Name alone is insufficient for modern browser hostname validation. `-nodes` leaves the private key unencrypted so NGINX can start unattended; protect access to the key and Docker host.
+2. **Generate the key and certificate.** Proceed only if the directory was newly created; OpenSSL can overwrite existing output files. Set `LAN_PUBLIC_IP` to the home public IPv4 address; the value below is for documentation only. Both addresses must be IP subject alternative names (SANs); a Common Name alone is insufficient for modern browser hostname validation. `-nodes` leaves the private key unencrypted so NGINX can start unattended; protect access to the key and Docker host.
 
 ```bash
+LAN_PUBLIC_IP=203.0.113.42
 (
   umask 077
   openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
   -keyout "$HOME/.local/share/agenticfhir/lan-certs/lan.key" \
   -out "$HOME/.local/share/agenticfhir/lan-certs/lan.crt" \
-  -subj "/CN=192.168.10.115" \
-  -addext "subjectAltName=IP:192.168.10.115"
+  -subj "/CN=AgentiFHIR-Web/O=FHIR4Java Organization" \
+  -addext "subjectAltName=IP:192.168.10.115,IP:$LAN_PUBLIC_IP"
 )
 ```
 
-This example uses OpenSSL's `-addext` support; check the installed version if the command fails. Do not commit `lan.key` or put it in a shared directory. The restrictive WSL permissions above do not automatically enforce Windows ACLs on Windows-mounted paths; if using one instead, restrict its Windows ACLs and verify Docker can read it.
+Alternatively, run `LAN_PUBLIC_IP=<your-public-ip> bash deploy/lan/deploy.sh certificate` from `fhirweb-spa`, substituting the address without angle brackets. The script validates the input and refuses to overwrite an existing certificate directory. This example uses OpenSSL's `-addext` support; check the installed version if the command fails. Do not commit `lan.key` or put it in a shared directory. The restrictive WSL permissions above do not automatically enforce Windows ACLs on Windows-mounted paths; if using one instead, restrict its Windows ACLs and verify Docker can read it.
 
-3. **Inspect before use.** Check the IP SAN, validity dates and SHA-256 fingerprint, and securely record the fingerprint for client trust installation:
+3. **Inspect before use.** Check both IP SANs, subject, validity dates and SHA-256 fingerprint, and securely record the fingerprint for client trust installation:
 
 ```bash
 openssl x509 -in "$HOME/.local/share/agenticfhir/lan-certs/lan.crt" \
-  -noout -dates -ext subjectAltName -fingerprint -sha256
+  -noout -subject -dates -ext subjectAltName -fingerprint -sha256
 ```
 
 4. **Mount into NGINX.** The LAN Compose configuration mounts the absolute certificate directory as `LAN_CERT_DIR` read-only; the NGINX master process must be able to read the private key. The setup script defaults to the directory above; see `fhirweb-spa/deploy/lan/README.md`.
@@ -335,7 +336,7 @@ Then open the same URL on Windows and a second intended LAN client, with the cer
 
 7. **Rotate before expiry.** The one-year validity is an example, not a renewal policy. Generate a replacement in a separate protected directory, verify its IP SAN and fingerprint, and securely distribute and trust the new certificate on clients and the backend. Update `LAN_CERT_DIR`, recreate the NGINX container to apply the new bind mount, then test the configuration and verify the served certificate and application login before removing the old trust. Plan for overlap and rollback; direct trust of a self-signed leaf must be updated on each client when the certificate changes.
 
-A locally trusted CA that signs an IP-SAN server certificate is an alternative that can simplify leaf renewal across multiple clients, but requires protecting and distributing the CA root; never install the CA private key on clients. The certificate above is only for the LAN IP; it is not valid for the later No-IP hostname and must not be used for Phase 2.
+A locally trusted CA that signs an IP-SAN server certificate is an alternative that can simplify leaf renewal across multiple clients, but requires protecting and distributing the CA root; never install the CA private key on clients. Adding the public IP SAN does not enable public access: the LAN SPA, NGINX host check and OIDC configuration still use the LAN IP. Public-IP access needs separate configuration, forwarding and security review; if that IP changes, replace the certificate. This certificate is not valid for the later No-IP hostname and must not be used for the DDNS phase.
 
 #### Phase 2: publicly trusted hostname certificate
 

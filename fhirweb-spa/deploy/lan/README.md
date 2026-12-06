@@ -4,6 +4,8 @@ This deploys the built SPA and NGINX only. The existing FHIR and Keycloak servic
 
 The LAN origin is `https://192.168.10.115`. This is a proof of concept for trusted networks, not approval to expose patient data or public internet access. NGINX routing is not authorization.
 
+For an isolated public-IP connectivity test, see [`../wan/README.md`](../wan/README.md). It does not expose the application.
+
 ## Prerequisites
 
 - Docker Desktop and Compose, Node.js compatible with this project's Vite version, npm, OpenSSL, curl and `flock` in WSL.
@@ -23,13 +25,15 @@ Review `.env.lan.local` and feature-specific settings. Vite values are public in
 
 ## Generate the certificate
 
-Run once from `fhirweb-spa`:
+Run once from `fhirweb-spa`, replacing the documentation-only address below with your home public IPv4 address:
 
 ```bash
-bash deploy/lan/deploy.sh certificate
+LAN_PUBLIC_IP=203.0.113.42 bash deploy/lan/deploy.sh certificate
 ```
 
-The command creates `~/.local/share/agenticfhir/lan-certs` with a self-signed certificate containing the IP SAN. It refuses to overwrite an existing directory. Protect `lan.key`; never commit it or distribute it. Record the displayed SHA-256 fingerprint, transfer only `lan.crt` through an authenticated channel, and verify the fingerprint before trusting it in each client's browser/OS and the backend's TLS trust store. The backend must still verify the IP and certificate. Certificate trust may require administrative approval; browser warning bypasses do not meet acceptance requirements.
+The command creates `~/.local/share/agenticfhir/lan-certs` with a self-signed certificate whose IP SANs contain `192.168.10.115` and the supplied public IP. Its subject is `CN=AgentiFHIR-Web, O=FHIR4Java Organization`. The public IP is supplied at generation time rather than saved in the repository. The command refuses to overwrite an existing directory; an existing LAN certificate remains valid for LAN use. To generate a replacement, set `LAN_CERT_DIR` to a new directory and follow the rotation procedure below. Protect `lan.key`; never commit it or distribute it. Record the displayed SHA-256 fingerprint, transfer only `lan.crt` through an authenticated channel, and verify the fingerprint before trusting it in each client's browser/OS and the backend's TLS trust store. The backend must still verify the IP and certificate. Certificate trust may require administrative approval; browser warning bypasses do not meet acceptance requirements.
+
+Including the public IP in the certificate does **not** enable public access. The current LAN build, NGINX host check and OIDC settings still use `192.168.10.115`; testing the public IP requires coordinated configuration changes, network forwarding and a security review. If the public IP changes, generate and trust a replacement certificate.
 
 Set `LAN_CERT_DIR` to an absolute, access-controlled directory if another location is needed. Ensure Docker Desktop can access the path and NGINX can read the key; Windows-mounted paths also require appropriate Windows ACLs. The key is unencrypted for unattended NGINX startup. Track expiry and replace the certificate before it expires; clients and the backend must trust the replacement before switching. Recreate NGINX to apply a changed bind mount, then verify the served certificate. See the deployment spec for the complete rotation procedure.
 

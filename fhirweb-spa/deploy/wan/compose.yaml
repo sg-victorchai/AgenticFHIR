@@ -1,0 +1,12 @@
+services:
+  nginx:
+    environment:
+      WAN_PUBLIC_IP: "${WAN_PUBLIC_IP:?Set WAN_PUBLIC_IP to the public IPv4 address}"
+      NGINX_ENVSUBST_FILTER: "^WAN_PUBLIC_IP"
+    ports:
+      - "8443:8443"
+    volumes:
+      - type: bind
+        source: ../wan/nginx.conf.template
+        target: /etc/nginx/templates/wan.conf.template
+        read_only: true
