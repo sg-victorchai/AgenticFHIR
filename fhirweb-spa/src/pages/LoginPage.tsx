@@ -121,7 +121,9 @@ const LoginPage: React.FC = () => {
           <h1 className="text-3xl font-bold text-gray-900 mb-2">
             Semantic Agents Platform
           </h1>
-          <p className="text-gray-600">You ask and agents work for you</p>
+          <p className="text-gray-600">
+            Rapid Composable Platform for Data, Services and Agents
+          </p>
         </div>
 
         {(error || authError === 'Sign-in failed. Please try again.') && (
