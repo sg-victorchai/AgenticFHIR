@@ -2,7 +2,7 @@
 
 This deploys a separate WAN SPA build and NGINX container alongside the existing LAN deployment. It uses the existing backend, Keycloak and self-signed certificate; it does not install or change those services. The WAN container publishes host port 8443, while the LAN deployment remains on port 443.
 
-**Internet login is not ready until the backend operator configures and verifies the public-IP Keycloak issuer, client redirects, web origin, backend issuer validation and user/RBAC migration.** The current fixed LAN issuer will not work for internet clients. Changing it may also affect LAN login; coordinate compatibility and rollback with the backend operator before switching. The `ddns` hostname profile is separate and remains unimplemented.
+**Internet login requires the backend operator to configure and verify the public-IP Keycloak issuer, client redirects, web origin, backend issuer validation and user/RBAC migration.** A fixed LAN issuer will not work for internet clients. Changing it may also affect LAN login; coordinate compatibility and rollback with the backend operator before switching. The `ddns` hostname profile is separate and remains unimplemented.
 
 This is a demo deployment, not approval to expose real patient data. NGINX routes include administration and authoring APIs; authentication, tenant and patient authorization must be verified before exposing them. Restrict public test access to known clients, and block direct backend, database, Redis and Keycloak ports from the internet.
 
@@ -30,6 +30,18 @@ export LAN_CERT_DIR="$HOME/.local/share/agenticfhir/lan-certs"
 ```
 
 Vite values are public in the bundle; do not put secrets or `VITE_API_KEY` in them. Existing shell `VITE_*` variables and common Vite env files can override or supplement the profile. The deployment validates the effective URLs against `WAN_PUBLIC_IP` and records a hash for updates. The public IP is not saved in tracked deployment files.
+
+For public-IP login, the template sets `VITE_OIDC_AUTHORITY` to `https://<public-ip>/realms/default` and the callback, silent-renew and post-logout URIs to the corresponding `https://<public-ip>/smartapp/` paths. These values are embedded at build time; changing `.env.wan.local` alone does not update an already deployed SPA.
+
+## Coordinate public identity configuration
+
+The backend operator must coordinate the following with the WAN deployment:
+
+- Configure Keycloak's public hostname and the backend's expected issuer as `https://<public-ip>/realms/default`. Keep internal discovery and JWKS access working with the configured backchannel; do not disable certificate verification.
+- For the `fhir4java-web` client, allow `https://<public-ip>/smartapp/*` as a redirect and post-logout redirect URI, and `https://<public-ip>` as a web origin.
+- Migrate or reconcile existing users' issuer-linked RBAC mappings and verify their roles. Plan for LAN-login compatibility and rollback before changing the fixed issuer.
+
+From an external client that trusts the certificate, open `https://<public-ip>/realms/default/.well-known/openid-configuration`. Confirm that `issuer` is `https://<public-ip>/realms/default` and `authorization_endpoint` also uses the public IP. A LAN address in discovery can redirect internet users to an unreachable login page.
 
 ## Full setup
 
