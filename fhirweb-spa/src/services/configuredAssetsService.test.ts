@@ -30,6 +30,7 @@ import {
   decideWorkflowApproval,
   getWorkflowApprovalInstance,
   reassignWorkflowApproval,
+  createOnboardingSession,
 } from './configuredAssetsService';
 
 vi.mock('./auth/oidc', () => ({
@@ -44,6 +45,29 @@ afterEach(() => {
 });
 
 describe('configured asset API', () => {
+  it('sends the requested title when creating an onboarding session', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({ sessionId: 'session-1', status: 'IN_PROGRESS' }),
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createOnboardingSession({
+      title: 'PurchaseOrder schema setup',
+      entrySkill: 'fhir4java-model-resource-entity',
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/sessions/service-onboarding'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          title: 'PurchaseOrder schema setup',
+          entrySkill: 'fhir4java-model-resource-entity',
+        }),
+      }),
+    );
+  });
   it('sends the selected schema in the sandbox data-source update', async () => {
     const fetchMock = vi.fn(
       async (_url: RequestInfo | URL, _init?: RequestInit) =>
@@ -520,6 +544,7 @@ describe('configured asset API', () => {
   it('normalizes snake_case onboarding session responses', async () => {
     const session = {
       session_id: 'session-1',
+      title: 'Clinical Order Onboarding',
       entity_name: 'LabResult',
       current_phase: 2,
       phase_status: { '1': 'complete', '2': 'in-progress' },
@@ -537,6 +562,7 @@ describe('configured asset API', () => {
     const [listed] = await listOnboardingSessions();
     expect(listed).toMatchObject({
       sessionId: 'session-1',
+      title: 'Clinical Order Onboarding',
       entityName: 'LabResult',
       currentPhase: 2,
       updatedAt: '2026-10-22T01:30:00Z',
