@@ -1,0 +1,26 @@
+services:
+  nginx:
+    image: nginx:1.28.2-alpine
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    volumes:
+      - type: bind
+        source: "${LAN_DEPLOY_DIR:?Set LAN_DEPLOY_DIR}"
+        target: /srv/fhirweb
+        read_only: true
+      - type: bind
+        source: "${LAN_CERT_DIR:?Set LAN_CERT_DIR}"
+        target: /etc/nginx/tls
+        read_only: true
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+    networks:
+      - backend
+
+networks:
+  backend:
+    external: true
+    name: "${LAN_BACKEND_NETWORK:-agentic-services_fhir-network}"
