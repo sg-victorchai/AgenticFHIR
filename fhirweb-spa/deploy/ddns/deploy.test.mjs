@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, symlinkSync, readF
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
@@ -28,9 +28,8 @@ function fixture() {
   writeFileSync(join(deployment, 'releases/old/smartapp/release.txt'), 'old\n');
   symlinkSync('releases/old', join(deployment, 'current'));
   const commands = {
-    openssl: '#!/bin/sh\ncase "$*" in *-checkhost*) [ "${TEST_BAD_CERT:-0}" = 0 ] || exit 1;; esac\n',
     node: '#!/bin/sh\nprintf "%s\\n" "${TEST_CONFIG_HASH:-same}"\n',
-    docker: '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_DOCKER_LOG"\ncase "$*" in *"certbot renew"*) [ "${TEST_RENEW_FAIL:-0}" = 0 ] || exit 1;; *"ps -q --status running nginx"*) echo running;; *"ps -q --status running bootstrap"*) [ "${TEST_BOOTSTRAP_RUNNING:-0}" = 0 ] || echo running;; esac\n',
+    docker: '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_DOCKER_LOG"\ncase "$*" in *"certbot/certbot:v5.10.0"*) case "$*" in *"sh state "*) echo "${TEST_CERT_STATE:-present}";; *"sh validate "*) [ "${TEST_BAD_CERT:-0}" = 0 ] || exit 1;; esac;; *"certbot renew"*) [ "${TEST_RENEW_FAIL:-0}" = 0 ] || exit 1;; *"ps -q --status running nginx"*) echo running;; *"ps -q --status running bootstrap"*) [ "${TEST_BOOTSTRAP_RUNNING:-0}" = 0 ] || echo running;; esac\n',
     npm: '#!/bin/bash\nwhile (($#)); do if [[ "$1" == "--outDir" ]]; then shift; mkdir -p "$1"; echo html > "$1/index.html"; echo map > "$1/app.js.map"; exit 0; fi; shift; done\nexit 1\n',
     curl: '#!/bin/bash\nif [[ "$*" == *"/release.txt"* ]]; then value=$(cat "$DDNS_DEPLOY_DIR/current/smartapp/release.txt"); if [[ "${TEST_FAIL_NEW:-0}" == 1 && "$value" != old ]]; then exit 1; fi; echo "$value"; fi\n',
   };
@@ -45,7 +44,7 @@ function fixture() {
   const run = (action, extra = {}) => spawnSync('bash', ['deploy/ddns/deploy.sh', action], {
     cwd: spa, env: { ...env, ...extra }, encoding: 'utf8',
   });
-  return { root, deployment, run, log: env.TEST_DOCKER_LOG };
+  return { root, deployment, cert, bin, run, log: env.TEST_DOCKER_LOG };
 }
 
 test('DDNS setup uses its own Compose project and does not publish source maps', (t) => {
@@ -109,7 +108,43 @@ test('DDNS setup rejects a certificate for another hostname', (t) => {
   unlinkSync(join(f.deployment, 'current'));
   const result = f.run('setup', { TEST_BAD_CERT: '1' });
   assert.match(result.stderr, /does not match/);
-  assert.throws(() => readFileSync(f.log, 'utf8'));
+  assert.doesNotMatch(readFileSync(f.log, 'utf8'), /up -d nginx/);
+});
+
+test('DDNS issue refuses an existing root-owned certificate lineage', (t) => {
+  const f = fixture();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const result = f.run('issue', { TEST_BOOTSTRAP_RUNNING: '1' });
+  assert.match(result.stderr, /Certificate already exists/);
+  assert.doesNotMatch(readFileSync(f.log, 'utf8'), /certbot certonly/);
+});
+
+test('DDNS setup can validate a root-owned certificate store without changing its permissions', { skip: process.getuid?.() === 0 }, (t) => {
+  const f = fixture();
+  const docker = execFileSync('which', ['docker'], { encoding: 'utf8' }).trim();
+  const mount = `type=bind,src=${f.cert},dst=/store`;
+  t.after(() => {
+    spawnSync(docker, ['run', '--rm', '--mount', mount, '--entrypoint', 'sh',
+      'certbot/certbot:v5.10.0', '-c', `chown -R ${process.getuid()}:${process.getgid()} /store/live`]);
+    rmSync(f.root, { recursive: true, force: true });
+  });
+  execFileSync('openssl', ['req', '-x509', '-nodes', '-days', '1', '-newkey', 'rsa:2048',
+    '-keyout', join(f.cert, 'live/example.ddns.net/privkey.pem'),
+    '-out', join(f.cert, 'live/example.ddns.net/fullchain.pem'),
+    '-subj', '/CN=example.ddns.net', '-addext', 'subjectAltName=DNS:example.ddns.net',
+  ], { stdio: 'ignore' });
+  execFileSync(docker, ['run', '--rm', '--mount', mount, '--entrypoint', 'sh',
+    'certbot/certbot:v5.10.0', '-c', 'chown -R 0:0 /store/live && chmod 700 /store/live'], { stdio: 'ignore' });
+  writeFileSync(join(f.bin, 'docker'), `#!/bin/sh
+case "$*" in
+  *certbot/certbot:v5.10.0*) exec "${docker}" "$@" ;;
+  *"ps -q --status running nginx"*) echo running ;;
+esac
+`, { mode: 0o755 });
+  unlinkSync(join(f.deployment, 'current'));
+  const result = f.run('setup');
+  assert.equal(result.status, 0, result.stderr);
+  assert.throws(() => readFileSync(join(f.cert, 'live/example.ddns.net/fullchain.pem')), /EACCES/);
 });
 
 test('DDNS renewal reloads NGINX only after a successful renewal check', (t) => {

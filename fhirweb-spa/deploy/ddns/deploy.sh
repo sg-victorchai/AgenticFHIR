@@ -11,13 +11,28 @@ COMPOSE=(docker compose --profile bootstrap --profile tools -p agenticfhir-ddns 
 
 fail() { echo "Error: $*" >&2; exit 1; }
 
+inspect_certificate() {
+  docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_OVERRIDE \
+    --security-opt no-new-privileges \
+    --mount "type=bind,src=$DDNS_CERT_DIR,dst=/etc/letsencrypt,readonly" \
+    --entrypoint sh certbot/certbot:v5.10.0 -c '
+      dir="/etc/letsencrypt/live/$2"
+      case "$1" in
+        state)
+          if [ -e "$dir" ] || [ -L "$dir" ]; then echo present; else echo absent; fi
+          ;;
+        validate)
+          [ -f "$dir/fullchain.pem" ] && [ -f "$dir/privkey.pem" ] &&
+            openssl x509 -in "$dir/fullchain.pem" -noout -checkend 0 >/dev/null &&
+            openssl x509 -in "$dir/fullchain.pem" -noout -checkhost "$2" >/dev/null
+          ;;
+      esac
+    ' sh "$1" "$DDNS_HOSTNAME"
+}
+
 check_certificate() {
-  local cert="$DDNS_CERT_DIR/live/$DDNS_HOSTNAME/fullchain.pem"
-  [[ -f "$cert" && -f "$DDNS_CERT_DIR/live/$DDNS_HOSTNAME/privkey.pem" ]] ||
-    fail "Missing certificate or key for $DDNS_HOSTNAME."
-  openssl x509 -in "$cert" -noout -checkend 0 >/dev/null &&
-    openssl x509 -in "$cert" -noout -checkhost "$DDNS_HOSTNAME" >/dev/null ||
-    fail "Certificate is expired or does not match $DDNS_HOSTNAME."
+  inspect_certificate validate ||
+    fail "Certificate or key is missing, expired, unreadable, or does not match $DDNS_HOSTNAME."
 }
 
 check_served_release() {
@@ -38,7 +53,7 @@ activate_release() {
 }
 
 main() {
-  local action="${1:-}" config_hash current old_target release release_name
+  local action="${1:-}" config_hash current old_target release release_name cert_state
   case "$action" in
     bootstrap|issue|setup|update|renew) ;;
     *) fail "Usage: bash deploy/ddns/deploy.sh {bootstrap|issue|setup|update|renew}" ;;
@@ -69,7 +84,9 @@ main() {
     issue)
       [[ -n "$("${COMPOSE[@]}" ps -q --status running bootstrap)" ]] ||
         fail "Start the HTTP challenge server with bootstrap first."
-      [[ ! -e "$DDNS_CERT_DIR/live/$DDNS_HOSTNAME" && ! -L "$DDNS_CERT_DIR/live/$DDNS_HOSTNAME" ]] ||
+      cert_state="$(inspect_certificate state)" ||
+        fail "Unable to inspect the certificate store."
+      [[ "$cert_state" == absent ]] ||
         fail "Certificate already exists; inspect it instead of issuing another."
       "${COMPOSE[@]}" run --rm certbot certonly --webroot -w /var/lib/letsencrypt \
         --cert-name "$DDNS_HOSTNAME" -d "$DDNS_HOSTNAME"

@@ -36,13 +36,14 @@ test('bootstrap serves only the ACME challenge for the configured hostname', (t)
   assert.notEqual(spoofed.status, 0);
 });
 
-test('DDNS NGINX serves the SPA and forwards approved routes without leaking the internal port', (t) => {
+test('DDNS NGINX serves approved routes and refreshes recreated upstream addresses', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fhirweb-ddns-test-'));
   const network = basename(root).toLowerCase();
   let upstream;
   let proxy;
+  let replacement;
   t.after(() => {
-    for (const id of [proxy, upstream]) {
+    for (const id of [proxy, upstream, replacement]) {
       if (id) spawnSync('docker', ['rm', '-f', id], { stdio: 'ignore' });
     }
     spawnSync('docker', ['network', 'rm', network], { stdio: 'ignore' });
@@ -117,4 +118,22 @@ test('DDNS NGINX serves the SPA and forwards approved routes without leaking the
   ], { encoding: 'utf8' });
   assert.equal(http('/.well-known/acme-challenge/probe'), 'challenge');
   assert.match(http('/smartapp/login', ['-I']), /location: https:\/\/example\.ddns\.net\/smartapp\/login/i);
+
+  const replacementConf = join(root, 'replacement.conf');
+  writeFileSync(replacementConf, 'server { listen 8080; location / { return 200 "replacement-keycloak"; } }\n');
+  replacement = execFileSync('docker', [
+    'run', '-d', '--rm', '--network', network, '--network-alias', 'keycloak',
+    '--mount', `type=bind,src=${replacementConf},dst=/etc/nginx/conf.d/default.conf,readonly`,
+    'nginx:1.28.2-alpine',
+  ], { encoding: 'utf8' }).trim();
+  execFileSync('docker', ['network', 'disconnect', network, upstream]);
+  execFileSync('docker', ['network', 'connect', '--alias', 'fhir-server', network, upstream]);
+  let response;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    response = request('/realms/default/test');
+    if (response === 'replacement-keycloak\n200') break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  assert.equal(response, 'replacement-keycloak\n200');
+  assert.equal(request('/fhir'), 'GET|/fhir|https|example.ddns.net|443\n200');
 });
