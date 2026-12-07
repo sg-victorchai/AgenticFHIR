@@ -1,0 +1,41 @@
+services:
+  bootstrap:
+    image: nginx:1.28.2-alpine
+    profiles: ["bootstrap"]
+    environment:
+      DDNS_HOSTNAME: "${DDNS_HOSTNAME:?Set DDNS_HOSTNAME}"
+      NGINX_ENVSUBST_FILTER: "^DDNS_HOSTNAME$"
+    ports:
+      - "9080:9080"
+    volumes:
+      - "${DDNS_WEBROOT:?Set DDNS_WEBROOT}:/var/lib/letsencrypt:ro"
+      - "./bootstrap.conf.template:/etc/nginx/templates/default.conf.template:ro"
+
+  nginx:
+    image: nginx:1.28.2-alpine
+    restart: unless-stopped
+    environment:
+      DDNS_HOSTNAME: "${DDNS_HOSTNAME:?Set DDNS_HOSTNAME}"
+      NGINX_ENVSUBST_FILTER: "^DDNS_HOSTNAME$"
+    ports:
+      - "9080:9080"
+      - "9443:9443"
+    volumes:
+      - "${DDNS_DEPLOY_DIR:?Set DDNS_DEPLOY_DIR}:/srv/fhirweb:ro"
+      - "${DDNS_CERT_DIR:?Set DDNS_CERT_DIR}:/etc/letsencrypt:ro"
+      - "${DDNS_WEBROOT:?Set DDNS_WEBROOT}:/var/lib/letsencrypt:ro"
+      - "./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro"
+    networks:
+      - backend
+
+  certbot:
+    image: certbot/certbot:v5.10.0
+    profiles: ["tools"]
+    volumes:
+      - "${DDNS_CERT_DIR:?Set DDNS_CERT_DIR}:/etc/letsencrypt"
+      - "${DDNS_WEBROOT:?Set DDNS_WEBROOT}:/var/lib/letsencrypt"
+
+networks:
+  backend:
+    external: true
+    name: "${LAN_BACKEND_NETWORK:-agentic-services_fhir-network}"

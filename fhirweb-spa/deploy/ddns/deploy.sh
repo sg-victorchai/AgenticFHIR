@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SPA_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+export DDNS_DEPLOY_DIR="${DDNS_DEPLOY_DIR:-$HOME/.local/share/agenticfhir/ddns-deployment}"
+export DDNS_CERT_DIR="${DDNS_CERT_DIR:-$HOME/.local/share/agenticfhir/ddns-certs}"
+export DDNS_WEBROOT="${DDNS_WEBROOT:-$HOME/.local/share/agenticfhir/ddns-webroot}"
+export LAN_BACKEND_NETWORK="${LAN_BACKEND_NETWORK:-agentic-services_fhir-network}"
+COMPOSE=(docker compose --profile bootstrap --profile tools -p agenticfhir-ddns -f "$SCRIPT_DIR/compose.yaml")
+
+fail() { echo "Error: $*" >&2; exit 1; }
+
+check_certificate() {
+  local cert="$DDNS_CERT_DIR/live/$DDNS_HOSTNAME/fullchain.pem"
+  [[ -f "$cert" && -f "$DDNS_CERT_DIR/live/$DDNS_HOSTNAME/privkey.pem" ]] ||
+    fail "Missing certificate or key for $DDNS_HOSTNAME."
+  openssl x509 -in "$cert" -noout -checkend 0 >/dev/null &&
+    openssl x509 -in "$cert" -noout -checkhost "$DDNS_HOSTNAME" >/dev/null ||
+    fail "Certificate is expired or does not match $DDNS_HOSTNAME."
+}
+
+check_served_release() {
+  local expected="$1" actual
+  actual="$(curl --noproxy '*' --silent --show-error --fail --max-time 10 \
+    --resolve "$DDNS_HOSTNAME:9443:127.0.0.1" \
+    "https://$DDNS_HOSTNAME:9443/smartapp/release.txt")" || return 1
+  [[ "$actual" == "$expected" ]] || return 1
+  curl --noproxy '*' --silent --show-error --fail --max-time 10 \
+    --resolve "$DDNS_HOSTNAME:9443:127.0.0.1" \
+    -o /dev/null "https://$DDNS_HOSTNAME:9443/smartapp/login"
+}
+
+activate_release() {
+  local target="$1" link="$DDNS_DEPLOY_DIR/.next-$$"
+  ln -s "$target" "$link"
+  mv -Tf "$link" "$DDNS_DEPLOY_DIR/current"
+}
+
+main() {
+  local action="${1:-}" config_hash current old_target release release_name
+  case "$action" in
+    bootstrap|issue|setup|update|renew) ;;
+    *) fail "Usage: bash deploy/ddns/deploy.sh {bootstrap|issue|setup|update|renew}" ;;
+  esac
+  [[ "$DDNS_DEPLOY_DIR" == /* && "$DDNS_CERT_DIR" == /* && "$DDNS_WEBROOT" == /* ]] ||
+    fail "DDNS_DEPLOY_DIR, DDNS_CERT_DIR and DDNS_WEBROOT must be absolute paths."
+  cd "$SPA_DIR"
+  [[ -f .env.ddns.local ]] || fail "Copy deploy/ddns/env.example to .env.ddns.local and set the hostname URLs."
+  [[ -x node_modules/.bin/vite ]] || fail "Install SPA dependencies with npm ci first."
+  config_hash="$(node "$SCRIPT_DIR/config-hash.mjs")"
+
+  umask 022
+  mkdir -p "$DDNS_DEPLOY_DIR/releases" "$DDNS_WEBROOT"
+  mkdir -p -m 700 "$DDNS_CERT_DIR"
+  exec 9>"$DDNS_DEPLOY_DIR/.deploy.lock"
+  flock -n 9 || fail "Another DDNS deployment operation is running."
+
+  case "$action" in
+    bootstrap)
+      [[ -z "$("${COMPOSE[@]}" ps -q --status running nginx)" ]] ||
+        fail "The DDNS HTTPS service is already running."
+      "${COMPOSE[@]}" up -d bootstrap
+      "${COMPOSE[@]}" exec -T bootstrap nginx -t
+      echo "HTTP challenge server is listening on host port 9080."
+      echo "Verify public DNS and external HTTP-01 reachability before running issue."
+      return
+      ;;
+    issue)
+      [[ -n "$("${COMPOSE[@]}" ps -q --status running bootstrap)" ]] ||
+        fail "Start the HTTP challenge server with bootstrap first."
+      [[ ! -e "$DDNS_CERT_DIR/live/$DDNS_HOSTNAME" && ! -L "$DDNS_CERT_DIR/live/$DDNS_HOSTNAME" ]] ||
+        fail "Certificate already exists; inspect it instead of issuing another."
+      "${COMPOSE[@]}" run --rm certbot certonly --webroot -w /var/lib/letsencrypt \
+        --cert-name "$DDNS_HOSTNAME" -d "$DDNS_HOSTNAME"
+      check_certificate
+      echo "Certificate issued. Stop bootstrap before running setup."
+      return
+      ;;
+    renew)
+      [[ -n "$("${COMPOSE[@]}" ps -q --status running nginx)" ]] ||
+        fail "The DDNS HTTPS service must be running for renewal."
+      "${COMPOSE[@]}" run --rm -T certbot renew --non-interactive
+      "${COMPOSE[@]}" exec -T nginx nginx -t
+      "${COMPOSE[@]}" exec -T nginx nginx -s reload
+      echo "Renewal check completed and NGINX reloaded."
+      return
+      ;;
+  esac
+
+  check_certificate
+  docker network inspect "$LAN_BACKEND_NETWORK" >/dev/null ||
+    fail "Backend network $LAN_BACKEND_NETWORK is unavailable."
+  if [[ "$action" == setup ]]; then
+    [[ ! -e "$DDNS_DEPLOY_DIR/current" && ! -L "$DDNS_DEPLOY_DIR/current" ]] ||
+      fail "A DDNS deployment already exists; use update instead."
+    [[ -z "$("${COMPOSE[@]}" ps -q nginx)" ]] ||
+      fail "The DDNS Compose service already exists; inspect it before setup."
+    [[ -z "$("${COMPOSE[@]}" ps -q --status running bootstrap)" ]] ||
+      fail "Stop the bootstrap service before setup."
+  else
+    [[ -L "$DDNS_DEPLOY_DIR/current" && -f "$DDNS_DEPLOY_DIR/current/config.sha256" ]] ||
+      fail "No existing DDNS release was found."
+    [[ "$(cat "$DDNS_DEPLOY_DIR/current/config.sha256")" == "$config_hash" ]] ||
+      fail "DDNS build configuration changed; coordinate a full configuration change."
+    current="$(cat "$DDNS_DEPLOY_DIR/current/smartapp/release.txt")"
+    [[ -n "$("${COMPOSE[@]}" ps -q --status running nginx)" ]] &&
+      check_served_release "$current" || fail "The existing DDNS deployment is not healthy."
+  fi
+
+  release="$(mktemp -d "$DDNS_DEPLOY_DIR/releases/release.XXXXXXXX")"
+  release_name="$(basename "$release")"
+  NODE_ENV=production npm run build -- --mode ddns --outDir "$release/smartapp"
+  [[ -f "$release/smartapp/index.html" ]] || fail "The SPA build did not produce index.html."
+  find "$release/smartapp" -type f -name '*.map' -delete
+  printf '%s\n' "$release_name" > "$release/smartapp/release.txt"
+  printf '%s\n' "$config_hash" > "$release/config.sha256"
+  chmod -R a+rX "$release"
+
+  old_target=""
+  if [[ "$action" == update ]]; then old_target="$(readlink "$DDNS_DEPLOY_DIR/current")"; fi
+  activate_release "releases/$release_name"
+  if [[ "$action" == setup ]]; then
+    "${COMPOSE[@]}" up -d nginx
+    "${COMPOSE[@]}" exec -T nginx nginx -t
+  fi
+  if ! check_served_release "$release_name"; then
+    if [[ -n "$old_target" ]]; then
+      activate_release "$old_target"
+      if check_served_release "$current"; then
+        fail "New release verification failed; restored $current."
+      fi
+      fail "New release verification failed; previous release was restored but did not pass verification."
+    fi
+    fail "Setup verification failed; inspect the DDNS container and deployment before retrying."
+  fi
+  echo "Serving $release_name for $DDNS_HOSTNAME via host port 9443."
+  echo "Public login requires coordinated Keycloak and backend issuer configuration."
+}
+
+main "$@"

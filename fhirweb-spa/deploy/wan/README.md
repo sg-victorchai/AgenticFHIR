@@ -2,7 +2,7 @@
 
 This deploys a separate WAN SPA build and NGINX container alongside the existing LAN deployment. It uses the existing backend, Keycloak and self-signed certificate; it does not install or change those services. The WAN container publishes host port 8443, while the LAN deployment remains on port 443.
 
-**Internet login requires the backend operator to configure and verify the public-IP Keycloak issuer, client redirects, web origin, backend issuer validation and user/RBAC migration.** A fixed LAN issuer will not work for internet clients. Changing it may also affect LAN login; coordinate compatibility and rollback with the backend operator before switching. The `ddns` hostname profile is separate and remains unimplemented.
+**Internet login requires the backend operator to configure and verify the public-IP Keycloak issuer, client redirects, web origin, backend issuer validation and user/RBAC migration.** A fixed LAN issuer will not work for internet clients. Changing it may also affect LAN login; coordinate compatibility and rollback with the backend operator before switching. The separate hostname profile is documented in [`../ddns/README.md`](../ddns/README.md).
 
 This is a demo deployment, not approval to expose real patient data. NGINX routes include administration and authoring APIs; authentication, tenant and patient authorization must be verified before exposing them. Restrict public test access to known clients, and block direct backend, database, Redis and Keycloak ports from the internet.
 
