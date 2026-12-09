@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { RootState } from '../store';
 import { useSSESubscription } from '../hooks/useSSESubscription';
 import { NotificationContainer } from '../components/common/NotificationToast';
 import { agentMissionService } from '../services/agentMissionService';
@@ -33,7 +35,6 @@ import { CarePlanModal } from '../components/care-coordinator/CarePlanModal';
 const PERSONA_ID = 'diabetic-care-assessment-manager';
 const DEFAULT_GOAL =
   'Find every diabetic patient age 45+ missing an HbA1c in the last 6 months, draft care-gap notes and recommendations, and get sign-off.';
-const DELEGATED_BY_STORAGE_KEY = 'careCoordinatorDelegatedBy';
 const ACTIVE_MISSION_STORAGE_KEY = 'careCoordinatorActiveMissionId';
 
 // Inline review card for an AgentInterventionRequest blocking the active
@@ -165,9 +166,8 @@ const InterventionReviewPanel: React.FC<{
 
 const CareCoordinatorPage: React.FC = () => {
   const [goal, setGoal] = useState('');
-  const [delegatedBy, setDelegatedBy] = useState(
-    () => sessionStorage.getItem(DELEGATED_BY_STORAGE_KEY) || '',
-  );
+  const authUser = useSelector((state: RootState) => state.auth.user);
+  const delegatedBy = authUser?.id || '';
   const [personaConfig, setPersonaConfig] =
     useState<PersonaParametersResponse | null>(null);
   const [requiredContextValues, setRequiredContextValues] = useState<
@@ -203,14 +203,6 @@ const CareCoordinatorPage: React.FC = () => {
     setRequiredContextValues((prev) => ({
       ...prev,
       [key]: value,
-    }));
-  };
-
-  const handleDelegatedByChange = (value: string) => {
-    setDelegatedBy(value);
-    setRequiredContextValues((prev) => ({
-      ...prev,
-      delegatedBy: value,
     }));
   };
 
@@ -748,11 +740,10 @@ const CareCoordinatorPage: React.FC = () => {
     setSubmitError(null);
 
     try {
-      sessionStorage.setItem(DELEGATED_BY_STORAGE_KEY, trimmedDelegatedBy);
       const submissionContext = {
         ...requiredContextValues,
-        delegatedBy: trimmedDelegatedBy,
         ...personaParamValues,
+        delegatedBy: trimmedDelegatedBy,
       };
 
       const mission = await agentMissionService.submitMission(
@@ -824,7 +815,16 @@ const CareCoordinatorPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="container mx-auto px-4 py-10 max-w-4xl">
-        <NotificationContainer events={events} />
+        <NotificationContainer
+          events={events.filter(
+            (event) =>
+              !(
+                event.resourceType?.toLowerCase() === 'system' &&
+                (event.action?.toLowerCase().startsWith('connect') ||
+                  event.action?.toLowerCase().startsWith('heartbeat'))
+              ),
+          )}
+        />
 
         {/* Header */}
         <div className="flex items-start justify-between gap-4 flex-wrap mb-8">
@@ -893,15 +893,18 @@ const CareCoordinatorPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                Delegated by <span className="text-red-500">*</span>
+              <label
+                htmlFor="delegated-by"
+                className="block text-xs font-semibold text-gray-600 mb-1.5"
+              >
+                Delegated by
               </label>
               <input
+                id="delegated-by"
                 type="text"
-                value={delegatedBy}
-                onChange={(e) => handleDelegatedByChange(e.target.value)}
-                placeholder="Practitioner or system delegating this mission"
-                className="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 text-sm text-gray-800"
+                value={authUser?.id ? `${authUser.name} (${authUser.id})` : ''}
+                readOnly
+                className="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg shadow-sm bg-gray-50 text-sm text-gray-800"
               />
             </div>
 
@@ -953,6 +956,7 @@ const CareCoordinatorPage: React.FC = () => {
               type="submit"
               disabled={
                 submitting ||
+                !delegatedBy.trim() ||
                 !!(
                   activeMission &&
                   (activeMission.status === 'PENDING' ||
