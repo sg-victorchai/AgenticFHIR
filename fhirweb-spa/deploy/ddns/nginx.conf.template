@@ -5,6 +5,11 @@ map $http_upgrade $connection_upgrade {
 
 resolver 127.0.0.11 valid=5s ipv6=off;
 
+log_format ddns_requests escape=json
+    '{"time":"$time_iso8601","method":"$request_method","path":"$uri",'
+    '"status":$status,"upstream":"$upstream_addr","upstream_status":"$upstream_status",'
+    '"request_time":$request_time,"upstream_time":"$upstream_response_time"}';
+
 upstream ddns_fhir {
     zone ddns_fhir 64k;
     server fhir-server:8080 resolve;
@@ -54,7 +59,7 @@ server {
 
     root /srv/fhirweb/current;
     absolute_redirect off;
-    access_log off;
+    access_log /dev/stdout ddns_requests;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options SAMEORIGIN always;
     if ($host != ${DDNS_HOSTNAME}) { return 444; }

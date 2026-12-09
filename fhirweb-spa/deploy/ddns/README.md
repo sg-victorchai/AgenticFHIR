@@ -194,6 +194,71 @@ curl --noproxy '*' --fail --resolve "$DDNS_HOSTNAME:9443:127.0.0.1" \
 
 This recreates only DDNS NGINX, briefly interrupting DDNS traffic; it does not rebuild the SPA or restart backend services. Then repeat the external discovery and login checks. If discovery still advertises an IP-based issuer, check the effective Keycloak environment and any realm-specific frontend URL override.
 
+## Start the existing deployment after a reboot
+
+Start Docker Desktop and the intended WSL distribution, then run from `fhirweb-spa` with the same DDNS exports used for setup:
+
+```bash
+bash deploy/ddns/deploy.sh start
+```
+
+`start` requires an existing release and unchanged effective Vite configuration. It validates the certificate, stops the temporary bootstrap server, and recreates only DDNS NGINX to restore its published ports. It checks host ports 9080/9443 and the served release, then checks Keycloak discovery and FHIR metadata separately with bounded retries. It does not rebuild the SPA, issue certificates, change the active release, or start/recreate backend services. Existing DDNS connections may briefly be interrupted.
+
+If dependency checks fail, the command exits nonzero and explains which endpoint is unavailable; the SPA can still be running. A FHIR metadata failure may also indicate an access-policy restriction, not necessarily a stopped server. Ask the backend operator to recover missing services and repeat the check. In particular, a Docker Desktop error mounting Keycloak's `realm-export.json` after reboot belongs to the backend deployment and is not repaired by this script.
+
+Do not run `bootstrap` for a deployment that already has a certificate, or start every stopped container indiscriminately: bootstrap and HTTPS NGINX both need host port 9080. Certbot is a one-shot tool, not a service that must stay running. The DDNS updater, if installed in WSL, must be managed separately. The `start` action does not configure Windows startup; arrange and test that independently, then verify access from an external network.
+
+### Post-reboot troubleshooting checklist
+
+Inspect container status and recent NGINX errors:
+
+```bash
+docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+docker logs --since 10m --tail 100 agenticfhir-ddns-nginx-1
+```
+
+HTTPS access logging is enabled, including proxied frontend-to-backend requests. To follow it live:
+
+```bash
+docker logs -f --tail 100 agenticfhir-ddns-nginx-1
+```
+
+JSON access entries include method, path, status, upstream address/status and timing. Query strings, headers and bodies are excluded to avoid logging OAuth codes, WebSocket tickets and submitted data. Paths can still contain resource identifiers; restrict log access and retention. Error logs are separate and may include request details. HTTP challenge access logging remains disabled. Streaming requests are logged when they finish.
+
+In the recovered deployment, DDNS NGINX publishes `0.0.0.0:9080->9080/tcp` and `0.0.0.0:9443->9443/tcp` (and possibly IPv6 mappings). Merely listing `9080/tcp, 9443/tcp` does not mean host ports are published. The bootstrap container should be stopped once the certificate has been issued. A previously observed reboot failure left bootstrap owning 9080 while NGINX appeared running without active host mappings; `start` stops bootstrap and recreates only DDNS NGINX to recover those mappings.
+
+Interpret the recovery output and logs as follows:
+
+| Output or symptom | Meaning and next step |
+|---|---|
+| `The existing DDNS deployment is not healthy` during `update` | SPA-only updates require a healthy running deployment. Use `start` for reboot recovery instead; do not rerun `setup`. |
+| `DDNS SPA <release> is available on host port 9443` | The existing release and local HTTPS listener passed verification. This does not yet confirm login or internet access. |
+| `Keycloak discovery is unavailable` followed by `DDNS SPA is running, but dependency checks failed` | NGINX recovery succeeded, but login is not ready. Inspect Keycloak separately; the nonzero exit is intentional and does not mean the SPA was rolled back or stopped. |
+| `FHIR metadata is unavailable` | Check the FHIR container, its network membership, readiness and metadata access policy. |
+| `keycloak could not be resolved` or `fhir-server could not be resolved` | The backend container may be stopped or absent from the shared network. NGINX automatically retries Docker DNS; check recent timestamps rather than assuming old errors are current. |
+| `an upstream response is buffered to a temporary file` | A large response spilled from memory to a temporary file. This warning alone does not mean the service is down. |
+| `Configuration complete; ready for start up` | The NGINX entrypoint completed configuration, not a readiness check for backend services or router/firewall access. |
+
+For Keycloak startup failures, inspect the container state as well as its logs, because a Docker mount error can occur before Keycloak itself writes a new log entry:
+
+```bash
+docker inspect fhir4java-keycloak --format '{{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}}'
+docker logs --since 10m --tail 50 fhir4java-keycloak
+```
+
+The observed exit-127 error referenced a Docker Desktop bind mount for `/opt/keycloak/data/import/realm-export.json` and reported `not a directory`. The backend operator should verify that the configured host source exists as a file, that WSL/Docker Desktop file sharing is ready, and recreate only the affected backend service using its existing Compose project and env file. Do not delete the database, reset the realm, or expose Keycloak publicly to resolve this.
+
+After backend recovery, verify the local DDNS endpoints with normal certificate validation:
+
+```bash
+curl --noproxy '*' --fail --resolve "$DDNS_HOSTNAME:9443:127.0.0.1" \
+  "https://$DDNS_HOSTNAME:9443/smartapp/release.txt"
+curl --noproxy '*' --fail --resolve "$DDNS_HOSTNAME:9443:127.0.0.1" \
+  "https://$DDNS_HOSTNAME:9443/realms/default/.well-known/openid-configuration"
+```
+
+A successful local SPA response with failed discovery indicates an identity dependency problem. If both succeed but the browser times out externally, check DNS, router forwarding and Windows/Hyper-V firewall rather than rebuilding the SPA. Confirm the Windows address remains `192.168.10.115`, the active network profile matches the firewall rule, and TCP 9443 is not limited to LAN remote addresses when public access is intended. Finally test the hostname and login from mobile data; local success does not prove external reachability.
+
 ## SPA updates and certificate renewal
 
 With the same exports and unchanged effective `VITE_*` settings:

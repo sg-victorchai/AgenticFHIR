@@ -29,9 +29,10 @@ function fixture() {
   symlinkSync('releases/old', join(deployment, 'current'));
   const commands = {
     node: '#!/bin/sh\nprintf "%s\\n" "${TEST_CONFIG_HASH:-same}"\n',
-    docker: '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_DOCKER_LOG"\ncase "$*" in *"certbot/certbot:v5.10.0"*) case "$*" in *"sh state "*) echo "${TEST_CERT_STATE:-present}";; *"sh validate "*) [ "${TEST_BAD_CERT:-0}" = 0 ] || exit 1;; esac;; *"certbot renew"*) [ "${TEST_RENEW_FAIL:-0}" = 0 ] || exit 1;; *"ps -q --status running nginx"*) echo running;; *"ps -q --status running bootstrap"*) [ "${TEST_BOOTSTRAP_RUNNING:-0}" = 0 ] || echo running;; esac\n',
+    docker: '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_DOCKER_LOG"\ncase "$*" in *"certbot/certbot:v5.10.0"*) case "$*" in *"sh state "*) echo "${TEST_CERT_STATE:-present}";; *"sh validate "*) [ "${TEST_BAD_CERT:-0}" = 0 ] || exit 1;; esac;; *"certbot renew"*) [ "${TEST_RENEW_FAIL:-0}" = 0 ] || exit 1;; *"port nginx "*) [ "${TEST_MISSING_PORT:-0}" = 1 ] || echo "0.0.0.0:9443";; *"ps -q --status running nginx"*) echo running;; *"ps -q --status running bootstrap"*) [ "${TEST_BOOTSTRAP_RUNNING:-0}" = 0 ] || echo running;; esac\n',
     npm: '#!/bin/bash\nwhile (($#)); do if [[ "$1" == "--outDir" ]]; then shift; mkdir -p "$1"; echo html > "$1/index.html"; echo map > "$1/app.js.map"; exit 0; fi; shift; done\nexit 1\n',
-    curl: '#!/bin/bash\nif [[ "$*" == *"/release.txt"* ]]; then value=$(cat "$DDNS_DEPLOY_DIR/current/smartapp/release.txt"); if [[ "${TEST_FAIL_NEW:-0}" == 1 && "$value" != old ]]; then exit 1; fi; echo "$value"; fi\n',
+    curl: '#!/bin/bash\ncase "$*" in *openid-configuration*) [ "${TEST_KEYCLOAK_DOWN:-0}" = 0 ] || exit 22;; *"/fhir/metadata"*) [ "${TEST_FHIR_DOWN:-0}" = 0 ] || exit 22;; esac\nif [[ "$*" == *"/release.txt"* ]]; then value=$(cat "$DDNS_DEPLOY_DIR/current/smartapp/release.txt"); if [[ "${TEST_FAIL_NEW:-0}" == 1 && "$value" != old ]]; then exit 1; fi; echo "$value"; fi\n',
+    sleep: '#!/bin/sh\nexit 0\n',
   };
   for (const [name, content] of Object.entries(commands)) {
     writeFileSync(join(bin, name), content, { mode: 0o755 });
@@ -69,6 +70,52 @@ test('DDNS update rolls back if the new release fails verification', (t) => {
   assert.match(result.stderr, /restored old/);
   assert.equal(readlinkSync(join(f.deployment, 'current')), 'releases/old');
   assert.doesNotMatch(readFileSync(f.log, 'utf8'), /\b(up|restart|down)\b/);
+});
+
+test('DDNS start recovers ports without rebuilding or changing the existing release', (t) => {
+  const f = fixture();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  writeFileSync(join(f.bin, 'npm'), '#!/bin/sh\nexit 99\n', { mode: 0o755 });
+  const result = f.run('start');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readlinkSync(join(f.deployment, 'current')), 'releases/old');
+  const log = readFileSync(f.log, 'utf8');
+  assert.match(log, /stop bootstrap[\s\S]*up -d --no-deps --force-recreate nginx/);
+  assert.match(log, /port nginx 9080/);
+  assert.match(log, /port nginx 9443/);
+  assert.doesNotMatch(log, /certbot certonly|agenticfhir-lan|agenticfhir-wan/);
+});
+
+test('DDNS start refuses missing releases and changed build configuration before restarting', (t) => {
+  const f = fixture();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  assert.match(f.run('start', { TEST_CONFIG_HASH: 'different' }).stderr, /configuration changed/);
+  unlinkSync(join(f.deployment, 'current'));
+  assert.match(f.run('start').stderr, /No existing DDNS release/);
+  assert.doesNotMatch(readFileSync(f.log, 'utf8'), /stop bootstrap|up -d/);
+});
+
+test('DDNS start detects missing published ports', (t) => {
+  const f = fixture();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const result = f.run('start', { TEST_MISSING_PORT: '1' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no published host port 9080/);
+});
+
+test('DDNS start reports unavailable dependencies separately from the running SPA', (t) => {
+  const f = fixture();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  for (const [extra, expected] of [
+    [{ TEST_KEYCLOAK_DOWN: '1' }, /Keycloak discovery is unavailable/],
+    [{ TEST_FHIR_DOWN: '1' }, /FHIR metadata is unavailable/],
+  ]) {
+    const result = f.run('start', extra);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /DDNS SPA old is available/);
+    assert.match(result.stderr, expected);
+    assert.match(result.stderr, /No backend services were changed/);
+  }
 });
 
 test('DDNS configuration must match the hostname and must not contain an API key', (t) => {

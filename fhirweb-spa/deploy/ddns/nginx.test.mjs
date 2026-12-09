@@ -136,4 +136,10 @@ test('DDNS NGINX serves approved routes and refreshes recreated upstream address
   }
   assert.equal(response, 'replacement-keycloak\n200');
   assert.equal(request('/fhir'), 'GET|/fhir|https|example.ddns.net|443\n200');
+  request('/fhir?access_token=must-not-be-logged');
+  const logs = execFileSync('docker', ['logs', proxy], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const entries = logs.split('\n').filter((line) => line.startsWith('{"time":')).map((line) => JSON.parse(line));
+  assert.ok(entries.some((entry) => entry.path === '/fhir' && entry.method === 'GET' &&
+    entry.status === 200 && entry.upstream_status === '200' && entry.upstream));
+  assert.doesNotMatch(logs, /must-not-be-logged/);
 });

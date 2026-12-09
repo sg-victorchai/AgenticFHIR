@@ -52,11 +52,24 @@ activate_release() {
   mv -Tf "$link" "$DDNS_DEPLOY_DIR/current"
 }
 
+wait_for_endpoint() {
+  local path="$1" attempt
+  for attempt in {1..6}; do
+    if curl --noproxy '*' --silent --fail --max-time 5 \
+      --resolve "$DDNS_HOSTNAME:9443:127.0.0.1" \
+      -o /dev/null "https://$DDNS_HOSTNAME:9443$path"; then
+      return 0
+    fi
+    if [[ "$attempt" != 6 ]]; then sleep 2; fi
+  done
+  return 1
+}
+
 main() {
-  local action="${1:-}" config_hash current old_target release release_name cert_state
+  local action="${1:-}" config_hash current old_target release release_name cert_state port attempt unhealthy
   case "$action" in
-    bootstrap|issue|setup|update|renew) ;;
-    *) fail "Usage: bash deploy/ddns/deploy.sh {bootstrap|issue|setup|update|renew}" ;;
+    bootstrap|issue|setup|start|update|renew) ;;
+    *) fail "Usage: bash deploy/ddns/deploy.sh {bootstrap|issue|setup|start|update|renew}" ;;
   esac
   [[ "$DDNS_DEPLOY_DIR" == /* && "$DDNS_CERT_DIR" == /* && "$DDNS_WEBROOT" == /* ]] ||
     fail "DDNS_DEPLOY_DIR, DDNS_CERT_DIR and DDNS_WEBROOT must be absolute paths."
@@ -108,6 +121,40 @@ main() {
   check_certificate
   docker network inspect "$LAN_BACKEND_NETWORK" >/dev/null ||
     fail "Backend network $LAN_BACKEND_NETWORK is unavailable."
+  if [[ "$action" == start ]]; then
+    [[ -L "$DDNS_DEPLOY_DIR/current" && -f "$DDNS_DEPLOY_DIR/current/config.sha256" &&
+       -f "$DDNS_DEPLOY_DIR/current/smartapp/release.txt" ]] ||
+      fail "No existing DDNS release was found; use setup for the first deployment."
+    [[ "$(cat "$DDNS_DEPLOY_DIR/current/config.sha256")" == "$config_hash" ]] ||
+      fail "DDNS build configuration changed; coordinate a full configuration change."
+    current="$(cat "$DDNS_DEPLOY_DIR/current/smartapp/release.txt")"
+    "${COMPOSE[@]}" stop bootstrap
+    "${COMPOSE[@]}" up -d --no-deps --force-recreate nginx
+    "${COMPOSE[@]}" exec -T nginx nginx -t
+    for port in 9080 9443; do
+      [[ -n "$("${COMPOSE[@]}" port nginx "$port")" ]] ||
+        fail "DDNS NGINX has no published host port $port."
+    done
+    for attempt in {1..6}; do
+      if check_served_release "$current"; then break; fi
+      [[ "$attempt" != 6 ]] || fail "DDNS SPA verification failed; inspect NGINX ports, mounts and logs."
+      sleep 2
+    done
+    echo "DDNS SPA $current is available on host port 9443."
+    unhealthy=0
+    if ! wait_for_endpoint /realms/default/.well-known/openid-configuration; then
+      echo "Error: Keycloak discovery is unavailable through DDNS; login is not ready. Inspect the backend Keycloak service." >&2
+      unhealthy=1
+    fi
+    if ! wait_for_endpoint /fhir/metadata; then
+      echo "Error: FHIR metadata is unavailable through DDNS. Inspect the backend service and its access policy." >&2
+      unhealthy=1
+    fi
+    [[ "$unhealthy" == 0 ]] ||
+      fail "DDNS SPA is running, but dependency checks failed. No backend services were changed."
+    echo "Keycloak discovery and FHIR metadata are reachable; verify external access and login separately."
+    return
+  fi
   if [[ "$action" == setup ]]; then
     [[ ! -e "$DDNS_DEPLOY_DIR/current" && ! -L "$DDNS_DEPLOY_DIR/current" ]] ||
       fail "A DDNS deployment already exists; use update instead."
