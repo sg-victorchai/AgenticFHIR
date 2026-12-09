@@ -406,6 +406,9 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   const submitMissionRequest = async (
     goal: string,
   ): Promise<MissionExecutionResult> => {
+    if (isClinician && !patientId?.trim()) {
+      throw new Error('Select a patient before submitting.');
+    }
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Tenant-ID': tenantId,
@@ -425,10 +428,10 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
       body: JSON.stringify({
         goal,
         context: {
-          patientId,
           channel: isClinician ? 'ehr-widget' : 'patient-portal',
           ...(isClinician ? { conversationId: conversationIdRef.current } : {}),
           ...(agentConfig.missionContext || {}),
+          patientId: patientId?.trim(),
         },
       }),
       timeout: 75000, // 75 seconds for initial mission creation (with buffer for polling)

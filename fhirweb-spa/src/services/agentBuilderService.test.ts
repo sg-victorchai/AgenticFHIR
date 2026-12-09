@@ -30,6 +30,24 @@ const mockStream = (chunks: string[]) => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('persisted evaluation data endpoints', () => {
+  it('submits sandbox evaluations without a patient identity', async () => {
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ runId: 'run-1' })),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await agentBuilderService.submitEval({
+      personaId: 'digital-twin',
+      version: 'v1',
+      scenarioId: 'scenario-1',
+      tenantId: 'tenant-1',
+      evalTenantId: 'eval-tenant-1',
+    });
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/api/agentbuilder/experiments/eval/$submit');
+    expect(String(url)).not.toContain('patientId');
+    expect(options?.body).toBeUndefined();
+  });
   it('includes Observation code declared by the Data Assets capability source', async () => {
     vi.mocked(listDataAssets).mockResolvedValue([
       {

@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from '@testing-library/react';
 import {
   afterAll,
@@ -19,6 +20,7 @@ import { useRealtimeSpeechToText } from '../../hooks/useRealtimeSpeechToText';
 import { useSttConfig } from '../../hooks/useSttConfig';
 import type { AgentEndpointConfig } from '../../types/agent';
 import { AgentConversationModal } from './AgentConversationModal';
+import { getAuthenticatedHeaders } from '../../services/auth/oidc';
 
 vi.mock('../../hooks/useSttConfig', () => ({ useSttConfig: vi.fn() }));
 vi.mock('../../hooks/useRealtimeSpeechToText', () => ({
@@ -119,6 +121,50 @@ afterEach(() => {
 });
 
 describe('AgentConversationModal STT integration', () => {
+  it('sends the selected patient ID for clinician missions', async () => {
+    vi.mocked(getAuthenticatedHeaders).mockResolvedValue({
+      Authorization: 'Bearer test',
+    });
+    fetchMock.mockResolvedValueOnce(new Response('{}'));
+    render(
+      <AgentConversationModal
+        {...props}
+        agentConfig={{
+          ...agentConfig,
+          audience: 'clinician',
+          missionContext: { patientId: 'other-patient' },
+        }}
+      />,
+    );
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'Review recent results' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const request = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(request.body)).context.patientId).toBe(
+      'patient-1',
+    );
+  });
+  it('does not send a clinician mission without a patient ID', async () => {
+    render(
+      <AgentConversationModal
+        {...props}
+        patientId=" "
+        agentConfig={{ ...agentConfig, audience: 'clinician' }}
+      />,
+    );
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'Review recent results' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText('Select a patient before submitting.'),
+      ).toBeVisible(),
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
   it.each(['SpeechRecognition', 'webkitSpeechRecognition'])(
     'starts native %s for the browser provider',
     (api) => {

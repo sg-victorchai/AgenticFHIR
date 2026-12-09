@@ -221,6 +221,8 @@ export interface PersonaParametersResponse {
   personaName: string;
   description?: string;
   intendedUserRole?: string;
+  intendedUserRoles?: string[];
+  scope?: string;
   intendedChannels?: string[];
   executionModes?: string[];
   requiredContext?: RequiredContextKey[];
