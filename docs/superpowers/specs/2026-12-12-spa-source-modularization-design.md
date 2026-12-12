@@ -55,75 +55,68 @@ The refactor must not change:
 
 ## 4. Page and Feature Inventory
 
+The inventory prioritizes cohesive ownership boundaries, not line-count targets. §10 contains the complete page list.
+
 ### 4.1 Priority A: establish clear page/feature boundaries
 
-| Current surface                            | Approx. size | Current responsibility cluster                                                                                                                  | Proposed direction                                                                                                                                                                         |
-| ------------------------------------------ | -----------: | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pages/PatientRecordsPage.tsx`             |        7,783 | Resource tabs, FHIR queries, pagination/filtering, semantic search, imported document upload/polling/review, AI conversation, care-plan detail  | Keep as route coordinator. Extract record tab views, search/navigation orchestration, and harmonizer import/review feature incrementally. Preserve patient route state and query behavior. |
-| `pages/AgentBuilderPage.tsx`               |        4,508 | Marketplace, persona drawer/lifecycle, authoring sessions/SSE, scenario authoring, seed/evaluation workflows, platform assets, navigation guard | Keep as route/workspace coordinator. Extract leaf views first, then authoring and evaluation workflow owners. Preserve route/navigation guard and cross-flow lifecycle transitions.        |
-| `pages/clinical/ConsultNoteDetailPage.tsx` |        4,294 | Note section forms, observation/vital mapping, persistence and detail rendering                                                                 | Split pure section metadata and distinct form/read views; protect FHIR resource shape and date/time conversion. Add page-level tests first.                                                |
-| `pages/crud/EncounterCrudPage.tsx`         |        2,831 | Encounter form, reference lookups, normalization, nested updates and save/delete                                                                | Extract reference-data hooks and cohesive form sections; do not rewrite nested update semantics in the same step.                                                                          |
-| `pages/clinical/ClinicalConsultPage.tsx`   |        2,169 | Six-step consultation, encounter completion, observation/note creation, clinical state                                                          | Split steps into owned components/hooks; keep the consultation coordinator responsible for step transitions and completion.                                                                |
+| Current surface                            | Approx. size | Current responsibility cluster                                                                                       | Proposed direction                                                                                                                                    |
+| ------------------------------------------ | -----------: | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pages/PatientRecordsPage.tsx`             |        7,783 | Shared clinician/patient records, search, harmonizer, AI and resource tabs.                                          | Split into clinician and patient page entry points; use role-specific agent personas and write permissions, then extract shared neutral record views. |
+| `pages/AgentBuilderPage.tsx`               |        4,508 | Marketplace, persona lifecycle, authoring, scenario drafting, seed/evaluation, platform assets and navigation guard. | Keep as workspace coordinator; extract leaf views, authoring and evaluation owners in phases.                                                         |
+| `pages/clinical/ConsultNoteDetailPage.tsx` |        4,294 | Note section forms, observation/vital mapping, persistence and detail rendering.                                     | Split pure section metadata and form/read views; protect FHIR shape and date/time behavior. Add page tests first.                                     |
+| `pages/crud/EncounterCrudPage.tsx`         |        2,831 | Encounter form, reference lookups, normalization, nested updates and save/delete.                                    | Extract reference-data hooks and form sections; preserve nested update semantics.                                                                     |
+| `pages/clinical/ClinicalConsultPage.tsx`   |        2,169 | Consultation steps, encounter completion, observation/note creation and clinical state.                              | Split steps into owned components/hooks; keep transition/completion coordination in the page.                                                         |
 
-### 4.2 Priority B: feature controllers that should be modularized with their parent flows
+### 4.2 Priority B: feature controllers
 
-| Current surface                                   | Approx. size | Proposed boundary                                                                                                                                                                                                            |
-| ------------------------------------------------- | -----------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `components/common/ConfiguredAssetsCatalog.tsx`   |        1,955 | Catalog/detail controller currently routes among detail, rules, triggers, sessions, onboarding, change sets, and drafts. Separate catalog and service-detail views; keep selection/return navigation explicit in the parent. |
-| `components/common/ServiceChangeSetWorkspace.tsx` |        2,019 | Change-set list/detail, review/promotion, session association, discard/dirty navigation guard. Separate data/actions from overview/resources/review sections without creating one mega-hook.                                 |
-| `components/common/ServiceOnboarding.tsx`         |        1,801 | Session history, start/resume, streaming, transcript, phase navigation, cancellation and composer. Extract transcript/progress pure logic first, then session/stream controller and views.                                   |
-| `components/common/WorkflowDefinitionEditor.tsx`  |        2,035 | Workflow model editing, stage/transition UI, validation, serialization/save/read-back and dirty state. Extract pure model/validation and stage/transition views first. Existing tests provide useful characterization.       |
-| `components/clinician/PreviousEvalData.tsx`       |        1,716 | Seed history, eval runs, patient/resource browsing, HITL comparison/reruns, prompt refinement, teardown                                                                                                                      | Keep as a feature view initially. It is already an Agent Builder leaf, but is a future modularization target of its own.                   |
-| `components/common/AgentResponseFormatter.tsx`    |        1,324 | Markdown/internal-tool cleanup and response presentation                                                                                                                                                                     | Extract parser/normalizer pure functions separately from React rendering, with transcript fixtures.                                        |
-| `components/modals/AgentConversationModal.tsx`    |        1,320 | Agent mission request, SSE/polling, voice input, HITL, response rendering                                                                                                                                                    | Separate mission/session controller from speech and response presentation only after behavior tests cover auth, patient context, and HITL. |
-| `components/common/SandboxTestsPanel.tsx`         |        1,156 | Sandbox test runs, list/result state, run lifecycle and rendering                                                                                                                                                            | Separate test-case/run state from test evidence presentation; preserve sandbox headers and cancellation/status behavior.                   |
-| `components/common/EventTriggerManager.tsx`       |        1,099 | Trigger CRUD/preview and data-source selection                                                                                                                                                                               | Extract trigger editor and preview result view; leave API calls in its service.                                                            |
-| `components/common/BusinessRuleManager.tsx`       |          895 | Rule CRUD/validation and authoring flow                                                                                                                                                                                      | Separate rule editor/form from list/detail state; preserve validation and sandbox contracts.                                               |
+These modules are large stateful controllers used by their parent flows. Extract along responsibility boundaries and keep existing API, navigation and lifecycle contracts stable.
 
-### 4.3 Priority C: page-level cleanup when touched or after A/B boundaries stabilize
+| Current surface                                   | Approx. size | Current responsibilities                                                                                    | Proposed boundary                                                                                                    |
+| ------------------------------------------------- | -----------: | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `components/common/ConfiguredAssetsCatalog.tsx`   |        1,955 | Catalog/detail controller for rules, triggers, sessions, onboarding, change sets and drafts.                | Separate catalog and service-detail views; keep selection/return navigation in the parent.                           |
+| `components/common/ServiceChangeSetWorkspace.tsx` |        2,019 | Change-set list/detail, review/promotion, session association, discard and dirty-navigation guard.          | Separate data/actions from overview/resources/review views; avoid a mega-hook.                                       |
+| `components/common/ServiceOnboarding.tsx`         |        1,801 | Session history, start/resume, streaming, transcript, phase navigation, cancellation and composer.          | Extract pure transcript/progress logic, then session/stream controller and views.                                    |
+| `components/common/WorkflowDefinitionEditor.tsx`  |        2,035 | Workflow model editing, validation, serialization/save/read-back, stage/transition UI and dirty state.      | Extract pure model/validation logic, then stage/transition views. Preserve existing tests.                           |
+| `components/clinician/PreviousEvalData.tsx`       |        1,716 | Seed history, eval runs, patient/resource browsing, HITL comparison/reruns, prompt refinement and teardown. | Keep composed under Agent Builder initially; consider a later focused split.                                         |
+| `components/common/AgentResponseFormatter.tsx`    |        1,324 | Markdown/internal-tool cleanup and response presentation.                                                   | Extract parser/normalizer pure functions separately from React rendering, with transcript fixtures.                  |
+| `components/modals/AgentConversationModal.tsx`    |        1,320 | Agent mission request, SSE/polling, voice input, HITL and response rendering.                               | Separate mission/session controller from speech and response views after auth, patient-context and HITL tests exist. |
+| `components/common/SandboxTestsPanel.tsx`         |        1,156 | Sandbox test runs, list/result state, run lifecycle and rendering.                                          | Separate run state from evidence presentation; preserve sandbox headers and cancellation/status behavior.            |
+| `components/common/EventTriggerManager.tsx`       |        1,099 | Trigger CRUD/preview and data-source selection.                                                             | Extract trigger editor and preview result view; leave API calls in its service.                                      |
+| `components/common/BusinessRuleManager.tsx`       |          895 | Rule CRUD/validation and authoring flow.                                                                    | Separate rule editor/form from list/detail state; preserve validation and sandbox contracts.                         |
 
-| Page family             | Current pages                                                                                                                                                                                                                                               | Recommendation                                                                                                                                                                                                                                                                                     |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Queue/search            | `PatientQueuePage.tsx` (~1,188), `PatientSearchPage.tsx` (~741)                                                                                                                                                                                             | Extract/test pure encounter classification and transitions; extract patient result mapping and reusable result presentation. Keep request/pagination orchestration in page/hook. Queue location priority and fallback behavior must remain identical.                                              |
-| Clinical intake         | `clinical/VisitRegistrationPage.tsx` (~315), `clinical/PsaTriagePage.tsx` (~402)                                                                                                                                                                            | These are moderate and focused. Extract only genuinely shared validated time/vital helpers, after round-trip tests. Keep registration and triage as separate workflow pages.                                                                                                                       |
-| CRUD                    | `crud/PatientCrudPage.tsx` (~1,239), `crud/ObservationCrudPage.tsx` (~883), `crud/MedicationRequestCrudPage.tsx` (~767), `crud/CarePlanCrudPage.tsx` (~453)                                                                                                 | Add page tests, then share small lifecycle pieces only if behavior matches. Keep resource schemas, field normalization, and mutations resource-specific.                                                                                                                                           |
-| Feature dashboards      | `CareCoordinatorPage.tsx` (~1,180), `WorkflowApprovalsPage.tsx` (~646), `MissionHistoryPage.tsx` (~504), `PatientPortalPage.tsx` (~322)                                                                                                                     | Assess after PatientRecords and Agent Builder. CareCoordinator already has `components/care-coordinator/`; avoid moving its established mission UI without a specific boundary.                                                                                                                    |
-| Catalog/resource detail | `DataAssetsPage.tsx` (~563), `EncounterPage.tsx` (~475), `ObservationPage.tsx` (~378), `MedicationRequestPage.tsx` (~315), `CarePlanPage.tsx` (~276), `PatientPage.tsx` (~210)                                                                              | Prefer the existing composed service/resource views. `DataAssetsPage` is a good low-risk pilot: its detail/catalog are already in separate children and its main remaining concern is cross-tab state handoff. Smaller resource pages are already cohesive; do not refactor solely for uniformity. |
-| Other operational pages | `TenantTerminologyPage.tsx` (~407), `WebhookManagementPage.tsx` (~394), `EventMonitorPage.tsx` (~248)                                                                                                                                                       | Keep unless a specific duplicated responsibility emerges. Use focused subviews only if the page’s actual workflow grows.                                                                                                                                                                           |
-| Small route surfaces    | `RoleSelectionPage.tsx` (~295), `LoginPage.tsx` (~172), `HomePage.tsx` (~117), `AuthCallbackPage.tsx` (~106), `LaunchPage.tsx` (~59), `NotFound.tsx` (~32), `SilentRenewPage.tsx` (~14), `InformationPage.tsx` (~196), `clinical/LabReportModal.tsx` (~313) | Not current modularization targets. They are comparatively cohesive or already share a parameterized route component.                                                                                                                                                                              |
+### 4.3 Priority C: page-level cleanup when touched
 
-Sizes are a snapshot of the current branch and are prioritization evidence, not targets or acceptance criteria.
+| Page family             | Current pages                                                                                                                        | Recommendation                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Queue/search            | `PatientQueuePage.tsx`, `PatientSearchPage.tsx`                                                                                      | Extract/test pure encounter classification/transitions and patient-result mapping. Keep request/pagination orchestration in page/hooks. |
+| Clinical intake         | `clinical/VisitRegistrationPage.tsx`, `clinical/PsaTriagePage.tsx`                                                                   | Keep as distinct workflows; share only validated date/vital helpers with round-trip tests.                                              |
+| CRUD                    | Patient, Observation, MedicationRequest, CarePlan CRUD pages                                                                         | Add lifecycle tests first. Share only proven generic controls; keep schemas, normalization and mutations resource-specific.             |
+| Feature dashboards      | `CareCoordinatorPage.tsx`, `WorkflowApprovalsPage.tsx`, `MissionHistoryPage.tsx`, `PatientPortalPage.tsx`                            | Assess after the larger page splits; avoid refactor without a concrete behavior boundary.                                               |
+| Catalog/resource detail | `DataAssetsPage.tsx`, `EncounterPage.tsx`, `ObservationPage.tsx`, `MedicationRequestPage.tsx`, `CarePlanPage.tsx`, `PatientPage.tsx` | Prefer existing composed views. Data Assets is a low-risk pilot; smaller resource pages are already cohesive.                           |
+| Operational pages       | `TenantTerminologyPage.tsx`, `WebhookManagementPage.tsx`, `EventMonitorPage.tsx`                                                     | Keep unless a specific duplicated responsibility emerges.                                                                               |
+| Small route surfaces    | Login, callback, launch, silent-renew, home, information and not-found pages                                                         | Not current modularization targets.                                                                                                     |
 
 ## 5. Target Structure
 
-Use an incremental, hybrid structure. Preserve `pages/` as route entry points and the existing domain component folders. For a workflow that spans multiple subviews and has a genuine state owner, add a feature folder, for example:
+Keep `pages/` as route entry points and use existing domain component folders. Introduce a feature folder only when it provides a real owner for a multi-view workflow. For example:
 
 ```text
 src/
   pages/
-    AgentBuilderPage.tsx          # route/workspace composition
-    DataAssetsPage.tsx            # route/tab coordinator
-    PatientRecordsPage.tsx        # patient route coordinator
+    AgentBuilderPage.tsx          # workspace coordinator
+    DataAssetsPage.tsx             # catalog/tab coordinator
+    PatientRecordsRoleRoute.tsx    # role/identity dispatch
+    ClinicianPatientRecordsPage.tsx
+    PatientSelfRecordsPage.tsx
   features/
-    agent-builder/
-      workspace/                  # list/detail orchestration and selectors
-      authoring/                  # session, transcript, model and stream flow
-      personas/                   # detail drawer and lifecycle presentation
-      evaluations/                # scenario, seed, eval-run orchestration
     patient-records/
-      records/                    # resource tab views and pure selectors
-      search/                     # semantic/FHIR search navigation
-      harmonizer/                 # document upload, polling and review flow
-    service-builder/
-      catalog/                    # catalog/detail controllers and view models
-      onboarding/                 # session/stream flow
-      change-sets/                # set list, overview, review and actions
-    clinical-workflow/
-      consultation/               # consultation-specific components/hooks
-      notes/                      # note-specific components and form state
+      shared/                      # neutral record views and selectors
+      clinician/                   # clinician-only search, writes and twin config
+      patient/                     # own-record read view and patient twin config
+      harmonizer/                  # upload and owner/clinician review flow
 ```
 
-This is a destination for extracted workflow ownership, not a requirement to migrate all existing `components/` files. Keep highly reusable primitives in `components/common/`; keep one-domain components in the existing domain folders until a feature boundary is justified.
+The patient and clinician pages may compose shared read components, but own distinct actions and persona configuration. Do not create a generic role-switched page under a new name. This is a target shape, not a requirement to move all current components.
 
 ### State and data boundaries
 
@@ -165,137 +158,57 @@ Before moving code:
 
 ### Phase 3 — Patient Records
 
-1. **Split the route entry points first.** Keep `/patient/:id/records` stable, but have its role guard render separate `ClinicianPatientRecordsPage` and `PatientSelfRecordsPage` entry components. Do not have a single 7.8k-line page decide both role experiences throughout its render tree. The route wrapper owns role dispatch; each page owns its role-specific actions and navigation.
-2. Before moving role branches, add characterization tests for clinician and patient behavior: visible tabs/actions, upload/review permissions, AI actions, current route/return behavior, and identity-scoped record access.
-3. Extract shared, role-neutral record data and presentation behind a focused `PatientRecordsWorkspace` or smaller `features/patient-records/shared` components. Share only common resource display, loading/error/empty states, and verified tab primitives. Keep clinician AI consult/search/navigation and patient self-service/owner-review actions in their respective page compositions rather than passing a broad `role` flag deep through shared components.
-4. Extract pure tab IDs, sort/filter rules, FHIR-to-view-model conversion, and query parameter construction. Keep existing exports temporarily if tests or other pages import helpers.
-5. Extract resource-tab views one at a time. Keep shared expansion, sorting, pagination, and parent navigation explicit.
-6. Move harmonizer import/review into an independently tested feature: upload, job polling/cancellation, `$review` loading, ETag updates, duplicate resolution, disposition, approve/revise/discard, and error state. Keep patient-owner review available only for the job owner, with backend authorization authoritative; clinician review behavior must remain intact.
-7. Keep semantic search and route selection coordinated at the clinician page boundary until exact URL/tab/filter/scroll behavior is covered.
-8. For the patient page, derive/verify the patient identity from authenticated SMART/OIDC identity and enforce that the route `:id` cannot be used to browse another patient. Preserve tenant/patient headers and patient-owner review behavior; do not rely solely on a client-selected UI role for access control.
+1. **Split the route entry points first.** Keep `/patient/:id/records` stable and dispatch, after identity/role resolution, to `ClinicianPatientRecordsPage` or `PatientSelfRecordsPage`. Do not keep both role experiences as branches throughout one page.
+2. Select the persona once at the page boundary: clinician → `clinician-digital-twin`; patient → `digital-twin`. Pass a typed persona/audience/channel configuration into shared conversation UI rather than rechecking role in individual tabs.
+3. Keep the clinician page write-capable for currently authorized create/update and consultation actions. Keep patient record browsing read-only: omit mutation controls and guard mutation callbacks. Preserve separately authorized patient-owned upload/review actions; do not disable the whole page with a fieldset.
+4. For a patient identity, resolve the patient reference from OIDC/SMART identity and verify route `:id` matches. Show loading/denied state while identity is unresolved or mismatched. Keep tenant/patient headers and routes stable; backend authorization remains authoritative.
+5. Add role-specific characterization tests before extraction: visible tabs/actions, clinician writes and AI persona, patient read-only behavior and patient persona, upload/review permissions, navigation/return behavior, and identity scoping.
+6. Extract neutral record data/views and pure tab/filter/sort/query helpers. Extract resource tabs incrementally while preserving expansion, pagination, and parent navigation. Keep clinician search/consultation navigation with the clinician page until its URL/tab/filter/scroll contract is covered.
+7. Extract harmonizer upload/review separately, preserving polling/cancellation, ETags, duplicate/disposition decisions, and approve/revise/discard. Patient-owner review is additive to clinician review; backend authorization controls ownership. Confirm caller-ID and `submittedBy` UUID normalization before any client-side visibility optimization.
+8. Preserve direct-mission context: clinician missions must send selected `context.patientId` and block when missing; patient missions use identity-locked patient context. Do not add a patient ID to sandbox `$submit`: eval runs use an isolated eval tenant and bypass the direct mission patient-identity gate.
 
-**Suggested route composition:**
-
-```tsx
-<Route
-  path="/patient/:id/records"
-  element={
-    <RoleGuard allowed={['clinician', 'patient']}>
-      <PatientRecordsRoleRoute />
-    </RoleGuard>
-  }
-/>
-```
-
-`PatientRecordsRoleRoute` should choose a distinct clinician or patient page from the authenticated/validated role context. It should not alter the URL or the existing nested patient routes. If identity/role is still resolving, render a loading state instead of mounting either page with an ambiguous policy.
-
-### Phase 4 — Service Builder and workflow editors
-
-1. Extract pure change-set selectors/view models and test status/scope/title fallbacks.
-2. Separate `ServiceChangeSetWorkspace` list, overview, resources, and review views. Keep ETag-based mutations, readiness checks, promotion/review transitions, dirty-workflow navigation guards, and session association in the coordinator or a focused controller.
-3. Split `ServiceOnboarding` transcript formatting/progress derivation first, then session list, transcript, composer and stream/session lifecycle. Preserve cancellation and stale-response cleanup.
-4. Split `ConfiguredAssetsCatalog` catalog/detail rendering and workflow assignment from view navigation. Keep callback/navigation boundaries explicit across catalog, onboarding and change-set views.
-5. Refactor `WorkflowDefinitionEditor` by extracting pure model normalization/validation/serialization, followed by stage and transition editors. Retain save/read-back checks and dirty-state semantics.
-6. Use existing `ConfiguredAssetsCatalog`, `ServiceChangeSetWorkspace`, and `WorkflowDefinitionEditor` tests as regression suites, adding focused cases for any moved behavior not already covered.
-
-### Phase 5 — Clinical workflow and CRUD
-
-1. Extract/test pure encounter-stage classification and transition payload builders from `PatientQueuePage`. Preserve active/planned location priority over status fallback and the different desktop/mobile actions.
-2. Extract/test patient search mapping and shared patient result presentation from `PatientSearchPage`. Preserve initial-query vs pagination-mutation behavior.
-3. Add page tests to registration, triage, consult, note-detail, and CRUD routes before extraction. Cover FHIR resource shape, role-specific route behavior, error/empty/loading states, and create/update/delete.
-4. Treat `ConsultNoteDetailPage`, `ClinicalConsultPage`, and `EncounterCrudPage` as high-risk distinct refactors. Extract leaf sections/pure calculations before orchestration; preserve FHIR writes, timezone behavior, encounter completion, and nested update semantics.
-5. Share only proven generic CRUD lifecycle controls; do not generalize resource field schemas or mutation semantics to make file lengths uniform.
-6. Leave small and cohesive pages alone unless a concrete duplication or maintenance issue is demonstrated.
-
-## 7. Testing and Acceptance Criteria
-
-For each extraction:
-
-1. Add/adjust focused tests for the extracted module and retain page-level tests for wiring and observable behavior.
-2. Run the narrowest relevant test files before proceeding to another extraction.
-3. Run full frontend tests and `npm --prefix fhirweb-spa run build`; run lint and compare against a recorded baseline.
-4. For route changes, verify direct navigation, role guard, redirect path, SMART launch, and `/smartapp` basename.
-5. For async workflows, test pending/error/success, cancellation/unmount, stale response, and retry behavior.
-6. For API-bound flows, assert URL, method, headers, body, ETag, and tenant/patient scope remain byte/semantically equivalent unless a separately approved behavior change is intended.
-
-The modularization is acceptable when:
-
-- Route behavior and user-visible flows remain unchanged for pure extraction commits.
-- Extracted views have narrow typed inputs and callbacks, and state has an explicit owner.
-- No page begins importing another page to reuse its UI.
-- Feature services remain the transport boundary; no duplicate endpoint implementations are created.
-- High-risk behavior has targeted tests, and moved tests no longer rely on accidental page-file exports.
-- No broad formatting or unrelated behavior changes are mixed into extraction commits.
-
-## 8. Risks and Mitigations
-
-| Risk                                                                  | Mitigation                                                                                                                        |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Moving render and state together changes loading/empty/error ordering | Extract presentation first with the existing state passed in; test all states before moving state ownership.                      |
-| PatientRecords navigation highlights wrong tab or loses query filters | Characterize query shape, sort/filter reset, pagination lookup, expansion, and scroll sequencing before moving search navigation. |
-| Patient records or sandbox requests lose patient/tenant headers       | Assert exact service request headers and bodies in focused tests; preserve current client and service APIs.                       |
-| Agent Builder loses unsaved draft recovery or browser Back semantics  | Keep storage keys/history guard in the workflow owner and test cancelled navigation, confirmed discard, and unmount cleanup.      |
-| Session transcript, SSE, polling, or job responses update stale views | Preserve abort/run-ID guards; test stale completion and cancellation during extraction.                                           |
-| Review/promotion loses ETags, scope, or status transitions            | Keep action orchestration together until each transition has test coverage.                                                       |
-| “Shared” CRUD abstractions accidentally erase resource-specific rules | Share only lifecycle primitives; keep schema/normalization and mutation implementation per resource.                              |
-| New folder structure creates churn without clearer ownership          | Add folders only when a cohesive workflow spans enough modules to justify an owner.                                               |
-
-## 9. Explicit Non-Goals
-
-- No application code is changed by this design document.
-- No broad rename of `components`, `pages`, `services`, or existing domain folders.
-- No route URL or auth/role-policy redesign.
-- No React Query/RTK Query migration or new global state framework.
-- No FHIR API/schema/payload changes.
-- No visual redesign or product-copy changes.
-- No attempt to reduce every page below a line-count threshold.
-
-## 10. Page Inventory
-
-Observed page files and current treatment. Sizes in §4 are a snapshot; this inventory classifies scope, not a mandate to split each file.
-
-| Page                            | Treatment                                                                                                |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `AgentBuilderPage.tsx`          | Priority A phased feature extraction.                                                                    |
-| `PatientRecordsPage.tsx`        | Priority A: split into clinician and patient route pages, then extract shared record primitives.         |
-| `ConsultNoteDetailPage.tsx`     | Priority A, add characterization tests, then split by note section/form/read behavior.                   |
-| `EncounterCrudPage.tsx`         | Priority A/B high-risk form extraction after tests.                                                      |
-| `ClinicalConsultPage.tsx`       | Priority B consultation-step extraction after tests.                                                     |
-| `DataAssetsPage.tsx`            | Priority B low-risk pilot for tab/list/detail presentation.                                              |
-| `PatientQueuePage.tsx`          | Priority B pure stage/transition logic, then section presentation.                                       |
-| `PatientSearchPage.tsx`         | Priority B result mapper/presentation, preserve pagination flow.                                         |
-| `ConfiguredAssetsCatalog.tsx`   | Priority B Service Builder catalog/detail controller.                                                    |
-| `ServiceChangeSetWorkspace.tsx` | Priority B review/change-set controller.                                                                 |
-| `ServiceOnboarding.tsx`         | Priority B onboarding session/stream views and owner.                                                    |
-| `WorkflowDefinitionEditor.tsx`  | Priority B editor model/validation/stage boundaries.                                                     |
-| `PreviousEvalData.tsx`          | Priority C, keep as Agent Builder composed feature initially.                                            |
-| `PatientCrudPage.tsx`           | Add CRUD characterization tests, then assess lifecycle-only reuse.                                       |
-| `ObservationCrudPage.tsx`       | Add CRUD characterization tests, then assess lifecycle-only reuse.                                       |
-| `MedicationRequestCrudPage.tsx` | Add CRUD characterization tests, then assess lifecycle-only reuse.                                       |
-| `CarePlanCrudPage.tsx`          | Add CRUD characterization tests; currently relatively cohesive.                                          |
-| `CareCoordinatorPage.tsx`       | Existing care-coordinator components form a useful boundary; refactor only with concrete behavior split. |
-| `WorkflowApprovalsPage.tsx`     | Review existing page tests; extract only independent approval presentation/data workflow if needed.      |
-| `MissionHistoryPage.tsx`        | Assess with Care Coordinator workflow; no blanket split proposed.                                        |
-| `PatientPortalPage.tsx`         | Keep unless patient portal state/render responsibilities grow materially.                                |
-| `TenantTerminologyPage.tsx`     | Keep as route-owned page; Agent Builder may compose a shared inner view later if reuse is needed.        |
-| `VisitRegistrationPage.tsx`     | Keep focused workflow; only share tested time/vital helpers.                                             |
-| `PsaTriagePage.tsx`             | Keep focused workflow; only share tested time/vital helpers.                                             |
-| `PatientPage.tsx`               | Keep as nested patient route shell.                                                                      |
-| `CarePlanPage.tsx`              | Keep resource route; share existing care-plan display components.                                        |
-| `ObservationPage.tsx`           | Keep resource route.                                                                                     |
-| `MedicationRequestPage.tsx`     | Keep resource route.                                                                                     |
-| `EncounterPage.tsx`             | Keep resource route; avoid mixing with Encounter CRUD extraction.                                        |
-| `WebhookManagementPage.tsx`     | No current extraction target.                                                                            |
-| `EventMonitorPage.tsx`          | No current extraction target.                                                                            |
-| `RoleSelectionPage.tsx`         | Keep as compact role-selection route.                                                                    |
-| `LoginPage.tsx`                 | Keep as compact auth route.                                                                              |
-| `AuthCallbackPage.tsx`          | Keep as compact OIDC callback route.                                                                     |
-| `LaunchPage.tsx`                | Keep as compact SMART launch route.                                                                      |
-| `SilentRenewPage.tsx`           | Keep as compact OIDC support route.                                                                      |
-| `HomePage.tsx`                  | Keep as compact landing route.                                                                           |
-| `InformationPage.tsx`           | Keep shared `kind`-based informational route.                                                            |
-| `clinical/LabReportModal.tsx`   | Keep as a focused modal; despite its location under `pages/clinical`, it is not a route page.            |
-| `NotFound.tsx`                  | Keep as compact fallback route.                                                                          |
+| Page                            | Treatment                                                                                                                                                                                                                        |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AgentBuilderPage.tsx`          | Priority A phased feature extraction.                                                                                                                                                                                            |
+| `PatientRecordsPage.tsx`        | Priority A: split into clinician (`clinician-digital-twin`, authorized record writes) and patient (`digital-twin`, read-only records plus allowed owner-review flow) route pages, then extract shared neutral record primitives. |
+| `ConsultNoteDetailPage.tsx`     | Priority A, add characterization tests, then split by note section/form/read behavior.                                                                                                                                           |
+| `EncounterCrudPage.tsx`         | Priority A/B high-risk form extraction after tests.                                                                                                                                                                              |
+| `ClinicalConsultPage.tsx`       | Priority B consultation-step extraction after tests.                                                                                                                                                                             |
+| `DataAssetsPage.tsx`            | Priority B low-risk pilot for tab/list/detail presentation.                                                                                                                                                                      |
+| `PatientQueuePage.tsx`          | Priority B pure stage/transition logic, then section presentation.                                                                                                                                                               |
+| `PatientSearchPage.tsx`         | Priority B result mapper/presentation, preserve pagination flow.                                                                                                                                                                 |
+| `ConfiguredAssetsCatalog.tsx`   | Priority B Service Builder catalog/detail controller.                                                                                                                                                                            |
+| `ServiceChangeSetWorkspace.tsx` | Priority B review/change-set controller.                                                                                                                                                                                         |
+| `ServiceOnboarding.tsx`         | Priority B onboarding session/stream views and owner.                                                                                                                                                                            |
+| `WorkflowDefinitionEditor.tsx`  | Priority B editor model/validation/stage boundaries.                                                                                                                                                                             |
+| `PreviousEvalData.tsx`          | Priority C, keep as Agent Builder composed feature initially.                                                                                                                                                                    |
+| `PatientCrudPage.tsx`           | Add CRUD characterization tests, then assess lifecycle-only reuse.                                                                                                                                                               |
+| `ObservationCrudPage.tsx`       | Add CRUD characterization tests, then assess lifecycle-only reuse.                                                                                                                                                               |
+| `MedicationRequestCrudPage.tsx` | Add CRUD characterization tests, then assess lifecycle-only reuse.                                                                                                                                                               |
+| `CarePlanCrudPage.tsx`          | Add CRUD characterization tests; currently relatively cohesive.                                                                                                                                                                  |
+| `CareCoordinatorPage.tsx`       | Existing care-coordinator components form a useful boundary; refactor only with concrete behavior split.                                                                                                                         |
+| `WorkflowApprovalsPage.tsx`     | Review existing page tests; extract only independent approval presentation/data workflow if needed.                                                                                                                              |
+| `MissionHistoryPage.tsx`        | Assess with Care Coordinator workflow; no blanket split proposed.                                                                                                                                                                |
+| `PatientPortalPage.tsx`         | Keep unless patient portal state/render responsibilities grow materially.                                                                                                                                                        |
+| `TenantTerminologyPage.tsx`     | Keep as route-owned page; Agent Builder may compose a shared inner view later if reuse is needed.                                                                                                                                |
+| `VisitRegistrationPage.tsx`     | Keep focused workflow; only share tested time/vital helpers.                                                                                                                                                                     |
+| `PsaTriagePage.tsx`             | Keep focused workflow; only share tested time/vital helpers.                                                                                                                                                                     |
+| `PatientPage.tsx`               | Keep as nested patient route shell.                                                                                                                                                                                              |
+| `CarePlanPage.tsx`              | Keep resource route; share existing care-plan display components.                                                                                                                                                                |
+| `ObservationPage.tsx`           | Keep resource route.                                                                                                                                                                                                             |
+| `MedicationRequestPage.tsx`     | Keep resource route.                                                                                                                                                                                                             |
+| `EncounterPage.tsx`             | Keep resource route; avoid mixing with Encounter CRUD extraction.                                                                                                                                                                |
+| `WebhookManagementPage.tsx`     | No current extraction target.                                                                                                                                                                                                    |
+| `EventMonitorPage.tsx`          | No current extraction target.                                                                                                                                                                                                    |
+| `RoleSelectionPage.tsx`         | Keep as compact role-selection route.                                                                                                                                                                                            |
+| `LoginPage.tsx`                 | Keep as compact auth route.                                                                                                                                                                                                      |
+| `AuthCallbackPage.tsx`          | Keep as compact OIDC callback route.                                                                                                                                                                                             |
+| `LaunchPage.tsx`                | Keep as compact SMART launch route.                                                                                                                                                                                              |
+| `SilentRenewPage.tsx`           | Keep as compact OIDC support route.                                                                                                                                                                                              |
+| `HomePage.tsx`                  | Keep as compact landing route.                                                                                                                                                                                                   |
+| `InformationPage.tsx`           | Keep shared `kind`-based informational route.                                                                                                                                                                                    |
+| `clinical/LabReportModal.tsx`   | Keep as a focused modal; despite its location under `pages/clinical`, it is not a route page.                                                                                                                                    |
+| `NotFound.tsx`                  | Keep as compact fallback route.                                                                                                                                                                                                  |
 
 ---
 
