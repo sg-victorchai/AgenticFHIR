@@ -232,6 +232,7 @@ export interface OnboardingStage {
 export interface OnboardingSessionSummary {
   sessionId: string;
   status: string;
+  title?: string | null;
   entityName?: string | null;
   currentPhase?: number | null;
   phaseStatus?: Record<string, string>;
@@ -247,6 +248,7 @@ export interface OnboardingSessionSummary {
 
 type OnboardingSessionDto = OnboardingSessionSummary & {
   session_id?: string;
+  title?: string | null;
   entity_name?: string | null;
   current_phase?: number | null;
   phase_status?: Record<string, string>;
@@ -852,6 +854,7 @@ const normalizeOnboardingSession = (
   return {
     ...session,
     sessionId: session.sessionId || session.session_id || '',
+    title: session.title?.trim() || null,
     entityName,
     currentPhase: session.currentPhase ?? session.current_phase,
     phaseStatus: session.phaseStatus ?? session.phase_status,
@@ -867,6 +870,7 @@ export const createOnboardingSession = (
   options: {
     entityName?: string;
     entrySkill?: string;
+    title?: string;
   } = {},
 ) =>
   request<{

@@ -1,6 +1,25 @@
 import React from 'react';
 import { PersonaDetail } from '../../services/agentBuilderService';
 
+export const personaAudienceRoles = (roles?: string[]) =>
+  roles?.length ? roles : ['MULTI_ROLE'];
+
+export const PersonaAudienceBadge: React.FC<{ roles?: string[] }> = ({
+  roles,
+}) => {
+  const audience = personaAudienceRoles(roles);
+  return (
+    <span
+      className="rounded-full bg-cyan-50 px-2 py-1 text-[10px] text-cyan-700"
+      title={audience.join(', ')}
+    >
+      {audience.length === 1 && audience[0] !== 'MULTI_ROLE'
+        ? audience[0]
+        : 'Multi-Role'}
+    </span>
+  );
+};
+
 const Section: React.FC<{
   title: string;
   count?: number;
@@ -202,19 +221,15 @@ export const PersonaDetailSections: React.FC<{ detail: PersonaDetail }> = ({
           <ToolScopeList detail={detail} />
         </Section>
       )}
-      {(detail.intendedUserRole ||
-        detail.intendedChannels?.length ||
-        detail.roleValidation) && (
-        <Section title="Audience and access">
-          <KeyValues
-            data={{
-              intendedUserRole: detail.intendedUserRole,
-              intendedChannels: detail.intendedChannels,
-              ...(detail.roleValidation ?? {}),
-            }}
-          />
-        </Section>
-      )}
+      <Section title="Audience and access">
+        <KeyValues
+          data={{
+            intendedUserRoles: personaAudienceRoles(detail.intendedUserRoles),
+            intendedChannels: detail.intendedChannels,
+            ...(detail.roleValidation ?? {}),
+          }}
+        />
+      </Section>
       {detail.roleGuardrails && (
         <Section title="Guardrails">
           <KeyValues data={detail.roleGuardrails} />

@@ -12,10 +12,12 @@ import Phase0Authoring, {
   Phase0Progress,
 } from '../components/clinician/Phase0Authoring';
 import AuthoringSendButton from '../components/clinician/AuthoringSendButton';
+import AuthoringAudienceRoles from '../components/clinician/AuthoringAudienceRoles';
 import ConfirmationDialog from '../components/common/ConfirmationDialog';
 import PreviousEvalData from '../components/clinician/PreviousEvalData';
 import {
   ParameterList,
+  PersonaAudienceBadge,
   PersonaDetailSections,
 } from '../components/clinician/PersonaDetailSections';
 import SeededResourceBrowser from '../components/clinician/SeededResourceBrowser';
@@ -2210,6 +2212,21 @@ const AgentBuilderPage: React.FC = () => {
                               </button>
                             </div>
                           )}
+                          {!authoringStep && (
+                            <AuthoringAudienceRoles
+                              key={sessionId}
+                              disabled={chatBusy || busy || !sessionId}
+                              onSend={(message) => {
+                                if (
+                                  sessionId &&
+                                  !sessionReadOnly &&
+                                  !chatBusy &&
+                                  !busy
+                                )
+                                  void streamAuthoringTurn(sessionId, message);
+                              }}
+                            />
+                          )}
                           {authoringStep ? (
                             <Phase0Authoring
                               key={`${sessionId}:${authoringStep}`}
@@ -4259,11 +4276,7 @@ export const PersonaDrawer: React.FC<{
                   <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] text-slate-600">
                     {detail.scope} scope
                   </span>
-                  {detail.intendedUserRole && (
-                    <span className="rounded-full bg-cyan-50 px-2 py-1 text-[10px] text-cyan-700">
-                      {detail.intendedUserRole}
-                    </span>
-                  )}
+                  <PersonaAudienceBadge roles={detail.intendedUserRoles} />
                 </div>
                 <LifecycleProgress state={detail.lifecycleState} />
                 <div className="grid grid-cols-2 gap-2">

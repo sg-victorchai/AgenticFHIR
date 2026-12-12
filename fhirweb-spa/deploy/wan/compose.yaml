@@ -1,0 +1,29 @@
+services:
+  nginx:
+    image: nginx:1.28.2-alpine
+    restart: unless-stopped
+    environment:
+      WAN_PUBLIC_IP: "${WAN_PUBLIC_IP:?Set WAN_PUBLIC_IP to the public IPv4 address}"
+      NGINX_ENVSUBST_FILTER: "^WAN_PUBLIC_IP"
+    ports:
+      - "8443:8443"
+    volumes:
+      - type: bind
+        source: "${WAN_DEPLOY_DIR:?Set WAN_DEPLOY_DIR}"
+        target: /srv/fhirweb
+        read_only: true
+      - type: bind
+        source: "${LAN_CERT_DIR:?Set LAN_CERT_DIR}"
+        target: /etc/nginx/tls
+        read_only: true
+      - type: bind
+        source: ./nginx.conf.template
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
+    networks:
+      - backend
+
+networks:
+  backend:
+    external: true
+    name: "${LAN_BACKEND_NETWORK:-agentic-services_fhir-network}"

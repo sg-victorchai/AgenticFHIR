@@ -1,0 +1,13 @@
+server {
+    listen 9080;
+    server_name ${DDNS_HOSTNAME};
+    access_log off;
+    if ($host != ${DDNS_HOSTNAME}) { return 444; }
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/lib/letsencrypt;
+        try_files $uri =404;
+    }
+
+    location / { return 404; }
+}

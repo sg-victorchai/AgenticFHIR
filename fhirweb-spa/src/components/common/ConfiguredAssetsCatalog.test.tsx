@@ -447,8 +447,24 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  sessionStorage.removeItem('service-onboarding-title:named-session');
+  sessionStorage.removeItem('service-onboarding-title:persisted-session');
+  sessionStorage.removeItem('service-onboarding-title:new-onboarding-session');
   vi.clearAllMocks();
 });
+
+const startNewSetup = async (name = 'Encounter onboarding') => {
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Start New Setup' }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Name this onboarding set',
+  });
+  fireEvent.change(within(dialog).getByLabelText('Onboarding set name'), {
+    target: { value: name },
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Start setup' }));
+};
 
 describe('configured assets catalog', () => {
   it('explains service configuration concepts without showing the Interactions profile URL', async () => {
@@ -474,9 +490,7 @@ describe('configured assets catalog', () => {
       serviceChangeSetId: 'draft-set-1',
     });
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     fireEvent.click(
       await screen.findByRole('button', { name: 'Open change set' }),
     );
@@ -639,6 +653,51 @@ describe('configured assets catalog', () => {
     expect(within(card).getByRole('button', { name: 'Resume' })).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Abandon' })).toBeTruthy();
     expect(card.parentElement?.className).toContain('sm:hidden');
+  });
+
+  it('shows the entered setup name in session history when the backend title is generic', async () => {
+    sessionStorage.setItem(
+      'service-onboarding-title:named-session',
+      'Encounter configuration refresh',
+    );
+    vi.mocked(listOnboardingSessions).mockResolvedValue([
+      {
+        sessionId: 'named-session',
+        status: 'IN_PROGRESS',
+        currentPhase: 1,
+        updatedAt: '2026-12-06T10:00:00Z',
+      },
+    ]);
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    expect(
+      await screen.findAllByText('Encounter configuration refresh'),
+    ).not.toHaveLength(0);
+  });
+
+  it('prefers the persisted backend title in session history', async () => {
+    sessionStorage.setItem(
+      'service-onboarding-title:persisted-session',
+      'Browser-only fallback',
+    );
+    vi.mocked(listOnboardingSessions).mockResolvedValue([
+      {
+        sessionId: 'persisted-session',
+        title: 'Persisted onboarding title',
+        status: 'IN_PROGRESS',
+        currentPhase: 1,
+      },
+    ]);
+    render(<ConfiguredAssetsCatalog />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View Existing Setups' }),
+    );
+    expect(
+      await screen.findAllByText('Persisted onboarding title'),
+    ).not.toHaveLength(0);
+    expect(screen.queryByText('Browser-only fallback')).toBeNull();
   });
 
   it('does not infer an unrecorded primary entity or refresh the session on listing', async () => {
@@ -839,9 +898,7 @@ describe('configured assets catalog', () => {
       serviceChangeSetId: 'draft-set-1',
     });
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     const navigation = await screen.findByRole('navigation', {
       name: 'Onboarding phases',
     });
@@ -860,6 +917,17 @@ describe('configured assets catalog', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Start New Setup' }),
     );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Name this onboarding set',
+    });
+    const startButton = within(dialog).getByRole('button', {
+      name: 'Start setup',
+    });
+    expect(startButton).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Onboarding set name'), {
+      target: { value: '  Claim request setup  ' },
+    });
+    fireEvent.click(startButton);
     expect(
       await screen.findByRole('heading', { name: 'AI-assisted Setup' }),
     ).toBeTruthy();
@@ -870,6 +938,12 @@ describe('configured assets catalog', () => {
     await vi.waitFor(() =>
       expect(createOnboardingSession).toHaveBeenCalledOnce(),
     );
+    expect(createOnboardingSession).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Claim request setup' }),
+    );
+    expect(
+      sessionStorage.getItem('service-onboarding-title:new-onboarding-session'),
+    ).toBe('Claim request setup');
     const resizeHandle = screen.getByRole('separator', {
       name: 'Resize message input',
     });
@@ -908,9 +982,7 @@ describe('configured assets catalog', () => {
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       { target: { value: 'Update the order' } },
@@ -944,9 +1016,7 @@ describe('configured assets catalog', () => {
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       { target: { value: 'Update the order' } },
@@ -980,9 +1050,7 @@ describe('configured assets catalog', () => {
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       { target: { value: 'Update the order' } },
@@ -1015,9 +1083,7 @@ describe('configured assets catalog', () => {
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       { target: { value: 'Update the order' } },
@@ -1047,9 +1113,7 @@ describe('configured assets catalog', () => {
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       { target: { value: 'Update the order' } },
@@ -1109,9 +1173,7 @@ describe('configured assets catalog', () => {
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       { target: { value: 'Update the order' } },
@@ -1177,9 +1239,7 @@ describe('configured assets catalog', () => {
       },
     );
     render(<ConfiguredAssetsCatalog />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Start New Setup' }),
-    );
+    await startNewSetup();
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Type your message' }),
       {

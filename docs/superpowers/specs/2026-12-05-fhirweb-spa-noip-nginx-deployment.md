@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-05
 
-**Status:** Proposed design; not yet implemented
+**Status:** LAN, public-IP demo and DDNS deployment profiles implemented. DDNS activation, certificate issuance and renewal scheduling, public identity integration and internet reachability require operator configuration and verification.
 
-**Scope:** Deploy the production `fhirweb-spa` behind NGINX in local Docker first, reachable on the LAN at `https://192.168.10.115` with a self-signed certificate; then optionally expose it through a free No-IP hostname and a publicly trusted Let's Encrypt certificate.
+**Scope:** Deploy `fhirweb-spa` behind NGINX in local Docker first, reachable on the LAN at `https://192.168.10.115` with a self-signed certificate; optionally deploy a separate public-IP demo, then later expose it through a free No-IP hostname and a publicly trusted Let's Encrypt certificate.
 
 ## 1. Goals and boundaries
 
@@ -77,7 +77,9 @@ Maintain two independently selectable configuration sets for the same applicatio
 | TLS | Self-signed IP-SAN certificate, explicitly trusted by clients and backend | Let's Encrypt hostname certificate and monitored renewal |
 | Identity | IP-based issuer and matching client redirects, tenant issuer and backend trust | Hostname-based issuer and matching client redirects, tenant issuer and backend trust |
 
-These are **proposed profiles, not existing deployment files**. Reuse the reviewed application-route policy and upstream services, while keeping each profile's environment, NGINX configuration, certificate mounts and published ports distinct. Select one active profile at a time; the two are not assumed to be simultaneously usable on the same host ports or with the same issuer. Docker Compose merges configuration across files: inspect the rendered result rather than assuming an override removes inherited ports, volumes or services.
+An intermediate **public-IP demo** profile is implemented in `fhirweb-spa/deploy/wan/`. It builds a separate SPA for the operator-supplied public IPv4 address and runs a separate NGINX container on host port 8443; the router forwards external 443 to that port. The self-signed certificate must contain that public IP. It does not configure Keycloak or the backend: public login and continued LAN login require coordinated identity and RBAC changes before acceptance. Use non-sensitive demo data and restrict external access until authorization is verified.
+
+The deployment instructions are in `fhirweb-spa/deploy/lan/` and `fhirweb-spa/deploy/ddns/`. The DDNS profile uses separate host ports 9080 and 9443, with external ports 80 and 443 forwarded to them; its HTTP bootstrap and HTTPS service use port 9080 at different times. Profiles reuse the application-route policy and upstream services while keeping environment, NGINX configuration, certificates and published ports distinct. The containers can run concurrently, but are not assumed to support simultaneous login with a single fixed issuer; one router mapping selects the public HTTPS profile. Docker Compose merges configuration across files: inspect the rendered result rather than assuming an override removes inherited ports, volumes or services.
 
 Separate profiles make the deployment settings repeatable; they **do not** by themselves preserve identity or permissions when the issuer changes. The IP-to-hostname issuer migration and rollback described in section 8 remain required. As an alternative, a single canonical hostname issuer from the start may avoid that change, but requires a chosen hostname, LAN DNS resolution, suitable hostname certificate trust and explicit cross-origin/redirect testing if the SPA remains accessed by IP. That alternative is not assumed by the profiles above.
 
@@ -87,7 +89,7 @@ Separate profiles make the deployment settings repeatable; they **do not** by th
 
 1. Reserve `192.168.10.115` for the Windows host using a static address or DHCP reservation. It must be the Windows host's reachable LAN IPv4 address, not the WSL or container address.
 2. Confirm LAN clients can route to that address. Publish NGINX's port 443 from Docker Desktop and permit TCP 443 in Windows/Hyper-V firewall only for the intended LAN profile and clients. Do not configure router port forwarding for this phase.
-3. Generate a self-signed certificate whose SAN contains `IP:192.168.10.115`. Decide how the certificate or issuing local CA will be trusted on each browser/client. Do not expect a public CA to issue a certificate for this private LAN IP.
+3. Generate a self-signed certificate whose SAN contains `IP:192.168.10.115` and the operator-supplied public IPv4 address. Decide how the certificate or issuing local CA will be trusted on each browser/client. Do not expect a public CA to issue a certificate for this private LAN IP.
 4. Confirm the Docker network, backend service names, identity settings and required application features described below. Keep backend and database ports unavailable to the LAN unless separately required and protected.
 
 ### Phase 2: public DDNS
@@ -152,7 +154,7 @@ For Phase 2, verify HTTP-01 on port 80 and HTTPS on port 443 from an external ne
 6. Configure Docker Desktop to start in the intended environment, and verify whether its startup requires user sign-in. A container restart policy does not start Docker Desktop. Arrange and test startup after Windows reboot, including without an interactive login if required, and prevent sleep/hibernation where continuous availability is expected. Confirm what happens after a manual container stop.
 7. Check whether Docker Desktop's published-port proxy preserves the original client address before relying on IP-based controls or audit fields. Protect Docker Desktop/daemon administration and do not assume a bridge network prevents other local containers from connecting.
 
-Keep phase-specific Compose and NGINX configuration (or explicit Compose overrides) for TLS and port exposure. In the Phase 1 NGINX service, publish `443:443` only, mount `./deploy/certs` read-only at `/etc/nginx/tls`, and point the local server block at `/etc/nginx/tls/lan.crt` and `/etc/nginx/tls/lan.key`. Do not start Certbot or mount the Phase 2 certificate store in this profile. Phase 2 instead publishes ports 80 and 443, mounts the persistent Let's Encrypt directory read-only into NGINX, and enables the Certbot tool service.
+Keep phase-specific Compose and NGINX configuration (or explicit Compose overrides) for TLS and port exposure. In the Phase 1 NGINX service, publish `443:443` only, mount the certificate directory from section 7.1 read-only at `/etc/nginx/tls`, and point the local server block at `/etc/nginx/tls/lan.crt` and `/etc/nginx/tls/lan.key`. Do not start Certbot or mount the Phase 2 certificate store in this profile. The implemented DDNS profile uses separate host ports 9080 and 9443, mounts the persistent Let's Encrypt directory read-only into NGINX, and enables the Certbot tool service; the router forwards external 80 and 443 to those host ports.
 
 The following is a **Phase 2 design fragment**, not a complete deployable Compose file. Pin reviewed image versions or digests and choose host paths and network names deliberately:
 
@@ -193,7 +195,9 @@ Certbot is only needed in Phase 2 and is a one-shot tool in this design; a separ
 
 ## 6. Build configuration and deployment
 
-Use Vite modes `lan` and `ddns` with deployment-specific, uncommitted `fhirweb-spa/.env.lan.local` and `fhirweb-spa/.env.ddns.local` files, or provide equivalent environment values in the build pipeline. These are proposed inputs, not files that already exist. The repository currently ignores `.env.*` files; ensure any shared examples contain placeholders only. All `VITE_*` values are public in the bundle and must not contain secrets. Build separate artifacts for each origin; changing the certificate or NGINX host name does not rewrite URLs embedded in the SPA.
+Use Vite modes `lan` and `ddns` with deployment-specific, uncommitted `fhirweb-spa/.env.lan.local` and `fhirweb-spa/.env.ddns.local` files, or provide equivalent environment values in the build pipeline. Create the profile files from the corresponding `deploy/lan/env.example` and `deploy/ddns/env.example` templates. The repository currently ignores `.env.*` files; ensure any shared examples contain placeholders only. All `VITE_*` values are public in the bundle and must not contain secrets. Build separate artifacts for each origin; changing the certificate or NGINX host name does not rewrite URLs embedded in the SPA.
+
+For the intermediate public-IP demo, use the separate `wan` mode and `.env.wan.local` template documented in `fhirweb-spa/deploy/wan/README.md`.
 
 **Phase 1 — `lan` mode (`.env.lan.local`):**
 ```dotenv
@@ -236,7 +240,31 @@ Run only the intended build when deploying: both commands write to `dist`, so st
 
 Deploy the **contents** of `dist/` as `smartapp/` in a versioned release. For the Compose mount above, `./deploy/current/smartapp/index.html` must exist on the host and appear at `/srv/fhirweb/current/smartapp/index.html` in NGINX, alongside `assets/` and `.well-known/`. Do not deploy source maps. Stage the complete release before switching versions, retain the previous release for rollback, and verify the chosen Docker Desktop bind-mount/symlink behavior; recreating NGINX after a release switch may be required. Make files readable by NGINX and writable only by the deployment administrator. Do not treat `vite preview` or `vite dev` as the internet-facing server.
 
-### 6.1 Switching profiles
+### 6.1 Deployment options
+
+Provide two explicit operator actions for each deployment profile. The LAN actions are `bash deploy/lan/deploy.sh setup` and `bash deploy/lan/deploy.sh update`; the public-IP and DDNS profiles use the corresponding `deploy/wan/deploy.sh` and `deploy/ddns/deploy.sh` actions. Run them from `fhirweb-spa` and consult each profile's README for prerequisites. Switching between `lan` and `ddns` is a separate operation governed by section 6.2.
+
+| Action | Purpose | Scope |
+|---|---|---|
+| **Full setup** | First deployment or deliberate infrastructure setup | Configure and deploy the SPA and NGINX against the existing backend and Keycloak. |
+| **SPA update** | Deploy a new SPA release to an already working setup | Replace only the SPA release; retain existing infrastructure, TLS and identity settings. |
+
+#### Full setup
+
+1. Check Docker Desktop, available host ports, selected profile inputs and access to the existing backend network and services. The backend and Keycloak must already be deployed; this option does not install, recreate or reset them, their databases or their data.
+2. Prepare the profile's certificate and trust, NGINX routing and Compose settings. For `lan`, follow section 7.1 and restrict access to the intended LAN. For `ddns`, complete the public DNS, certificate and security prerequisites before public access.
+3. Coordinate any required Keycloak client, issuer and backend trust configuration with their operators; do not silently change existing users, roles or the backend stack.
+4. Build and stage the selected SPA artifact, start the SPA/NGINX deployment, and perform the relevant profile acceptance checks in section 9. Preserve existing certificate material and configuration on reruns; never silently regenerate keys or overwrite an existing deployment.
+
+#### SPA update only
+
+1. Require an existing, healthy deployment and identify its active profile, build-time configuration and current release. If the deployment or its profile cannot be determined, stop rather than running full setup.
+2. Build the new SPA using that same profile and configuration; check that required backend/API compatibility and the built origin are unchanged. Stage the complete versioned release without source maps, then switch to it using the tested release mechanism. Keep the prior release available.
+3. Verify the served version, SPA navigation, login and representative API requests. If verification fails, restore the previous SPA release and verify it again.
+
+A SPA-only update must not regenerate or replace certificates, alter NGINX routing, Compose configuration, host ports, firewalls, DNS, Keycloak, backend services or data. It must not switch profiles or change the issuer. If the chosen read-only mount requires recreating the NGINX container to see the new release, retain the existing configuration and certificate mounts; do not restart backend services. Changes that require infrastructure or identity updates need the full setup or coordinated profile-switch procedure instead.
+
+### 6.2 Switching profiles
 
 1. Deploy and accept `lan` first. Record the SPA artifact, Compose and NGINX configuration, certificate/trust settings, Keycloak client and issuer settings, tenant configuration and role/patient bindings needed to restore it.
 2. Before switching, complete the Phase 2 DNS, certificate bootstrap and security prerequisites. Build and stage the `ddns` artifact separately; prepare the matching NGINX/Compose configuration and the identity migration in section 8. Validate the rendered Compose configuration and NGINX configuration before activation.
@@ -249,20 +277,70 @@ Deploy the **contents** of `dist/` as `smartapp/` in a versioned release. For th
 
 #### Phase 1: self-signed certificate for the LAN IP
 
-Create a self-signed certificate with an IP SAN; a Common Name by itself is insufficient for modern browser hostname validation. For example, with OpenSSL:
+1. **Prepare a private directory outside the repository.** Run the following in WSL as the deployment owner, with OpenSSL installed. The final `mkdir` intentionally fails if the directory already exists, so an existing certificate is not silently overwritten. For replacement, prepare a separate protected directory and follow the rotation procedure below.
 
 ```bash
-mkdir -p deploy/certs
-openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-  -keyout deploy/certs/lan.key \
-  -out deploy/certs/lan.crt \
-  -subj "/CN=192.168.10.115" \
-  -addext "subjectAltName=IP:192.168.10.115"
+mkdir -p "$HOME/.local/share/agenticfhir"
+mkdir -m 700 "$HOME/.local/share/agenticfhir/lan-certs"
 ```
 
-Treat `lan.key` as a private key: restrict host filesystem permissions, do not commit it, and mount it read-only into NGINX. Configure the local HTTPS server to use these files. Install and trust the certificate on test clients before relying on OIDC, `fetch`, SSE or WebSocket behavior. A browser warning bypass is not an acceptable production trust configuration. A locally trusted CA that signs an IP-SAN server certificate is easier to renew across multiple clients, but requires protecting and distributing the CA root; never install the CA private key on clients.
+2. **Generate the key and certificate.** Proceed only if the directory was newly created; OpenSSL can overwrite existing output files. Set `LAN_PUBLIC_IP` to the home public IPv4 address; the value below is for documentation only. Both addresses must be IP subject alternative names (SANs); a Common Name alone is insufficient for modern browser hostname validation. `-nodes` leaves the private key unencrypted so NGINX can start unattended; protect access to the key and Docker host.
 
-The certificate's one-year validity is an example, not a renewal policy. Track expiry and replace the certificate before it expires. This certificate is only for the LAN IP; it is not valid for the later No-IP hostname and must not be used for Phase 2.
+```bash
+LAN_PUBLIC_IP=203.0.113.42
+(
+  umask 077
+  openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout "$HOME/.local/share/agenticfhir/lan-certs/lan.key" \
+  -out "$HOME/.local/share/agenticfhir/lan-certs/lan.crt" \
+  -subj "/CN=AgentiFHIR-Web/O=FHIR4Java Organization" \
+  -addext "subjectAltName=IP:192.168.10.115,IP:$LAN_PUBLIC_IP"
+)
+```
+
+Alternatively, run `LAN_PUBLIC_IP=<your-public-ip> bash deploy/lan/deploy.sh certificate` from `fhirweb-spa`, substituting the address without angle brackets. The script validates the input and refuses to overwrite an existing certificate directory. This example uses OpenSSL's `-addext` support; check the installed version if the command fails. Do not commit `lan.key` or put it in a shared directory. The restrictive WSL permissions above do not automatically enforce Windows ACLs on Windows-mounted paths; if using one instead, restrict its Windows ACLs and verify Docker can read it.
+
+3. **Inspect before use.** Check both IP SANs, subject, validity dates and SHA-256 fingerprint, and securely record the fingerprint for client trust installation:
+
+```bash
+openssl x509 -in "$HOME/.local/share/agenticfhir/lan-certs/lan.crt" \
+  -noout -subject -dates -ext subjectAltName -fingerprint -sha256
+```
+
+4. **Mount into NGINX.** The LAN Compose configuration mounts the absolute certificate directory as `LAN_CERT_DIR` read-only; the NGINX master process must be able to read the private key. The setup script defaults to the directory above; see `fhirweb-spa/deploy/lan/README.md`.
+
+```bash
+export LAN_CERT_DIR="$HOME/.local/share/agenticfhir/lan-certs"
+```
+
+```yaml
+# Fragment of the LAN nginx service.
+volumes:
+  - "${LAN_CERT_DIR:?Set LAN_CERT_DIR}:/etc/nginx/tls:ro"
+```
+
+```nginx
+# Inside the LAN HTTPS server block.
+server_name 192.168.10.115;
+ssl_certificate /etc/nginx/tls/lan.crt;
+ssl_certificate_key /etc/nginx/tls/lan.key;
+```
+
+Set `LAN_CERT_DIR` in the environment used for every Compose invocation, including restarts or scheduled tasks. Verify that Docker Desktop can access the selected WSL path and that the NGINX container can read the key; use an approved, access-controlled host path if it cannot. Do not broaden private-key permissions indiscriminately. Once the service is configured, test with `docker compose exec -T nginx nginx -t` and reload NGINX only if the test succeeds.
+
+5. **Trust the public certificate, not the key.** Transfer `lan.crt` to each test client through an authenticated channel and compare its SHA-256 fingerprint with the recorded value before trusting it. On Windows, import the certificate into the appropriate trusted certificate store using the certificate manager and the organization's trust policy; verify the selected browser uses that store, since some browsers or managed devices use separate trust settings. Trusting a certificate can grant more authority than intended, so use only a dedicated test certificate and remove it when no longer needed. Never copy `lan.key` to clients. Configure the backend's actual TLS trust store to trust the certificate as well when it retrieves issuer metadata or JWKS, and retain hostname/IP verification.
+
+6. **Verify on the network.** From a client with access to the public certificate, this command explicitly verifies the certificate and IP without bypassing TLS checks:
+
+```bash
+curl --noproxy '*' --cacert /path/to/lan.crt -I https://192.168.10.115/smartapp/
+```
+
+Then open the same URL on Windows and a second intended LAN client, with the certificate trusted by their browser; confirm there is no warning and complete login and API checks in section 9. `--cacert` tests curl only; it does not install browser or backend trust. A browser warning bypass is not an acceptable production trust configuration.
+
+7. **Rotate before expiry.** The one-year validity is an example, not a renewal policy. Generate a replacement in a separate protected directory, verify its IP SAN and fingerprint, and securely distribute and trust the new certificate on clients and the backend. Update `LAN_CERT_DIR`, recreate the NGINX container to apply the new bind mount, then test the configuration and verify the served certificate and application login before removing the old trust. Plan for overlap and rollback; direct trust of a self-signed leaf must be updated on each client when the certificate changes.
+
+A locally trusted CA that signs an IP-SAN server certificate is an alternative that can simplify leaf renewal across multiple clients, but requires protecting and distributing the CA root; never install the CA private key on clients. Adding the public IP SAN does not enable public access: the LAN SPA, NGINX host check and OIDC configuration still use the LAN IP. Public-IP access needs separate configuration, forwarding and security review; if that IP changes, replace the certificate. This certificate is not valid for the later No-IP hostname and must not be used for the DDNS phase.
 
 #### Phase 2: publicly trusted hostname certificate
 
@@ -564,6 +642,7 @@ Monitor certificate expiry and renewal failures; do not depend solely on the sch
 7. Verify only intended LAN clients can reach NGINX; confirm public access fails and no router port forwarding has been enabled. Verify Windows reboot, Docker Desktop startup, NGINX restart and upstream resolution after backend container recreation.
 8. Document the self-signed certificate expiry and replacement process, certificate distribution/client trust, release rollback and service recovery. Use the `192.168.10.115` address reservation to prevent address drift.
 9. Inspect the rendered `lan` Compose configuration and served artifact to confirm no DDNS certificate, public-only port or wrong-origin settings are active.
+10. Exercise full setup against the existing backend, then deploy and roll back a SPA-only update. Confirm certificates, NGINX configuration, backend services, issuer settings and data are unchanged by the SPA-only action.
 
 ### Phase 2: public DDNS acceptance
 

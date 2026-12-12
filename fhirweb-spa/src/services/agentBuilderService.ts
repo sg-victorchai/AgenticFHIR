@@ -43,6 +43,7 @@ export interface PersonaDetail extends PersonaSummary {
   skills?: Record<string, any>;
   params?: Array<Record<string, any>>;
   intendedUserRole?: string;
+  intendedUserRoles?: string[];
   intendedChannels?: string[];
   roleGuardrails?: Record<string, any>;
   trigger?: Record<string, any>;

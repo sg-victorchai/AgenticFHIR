@@ -303,11 +303,14 @@ export default function ConfiguredAssetsCatalog({
     'overview' | 'test-data' | 'tests' | 'review'
   >('overview');
   const [draftResourcesOnly, setDraftResourcesOnly] = useState(false);
+  const [showNewSetupName, setShowNewSetupName] = useState(false);
+  const [newSetupName, setNewSetupName] = useState('');
   const [onboardingLaunch, setOnboardingLaunch] = useState<{
     context: 'new' | 'storage' | 'rule' | 'reconcile';
     entrySkill: string;
     entityName?: string;
     phase?: number;
+    setupTitle?: string;
   }>({ context: 'new', entrySkill: 'fhir4java-model-resource-entity' });
   const [updateMenuOpen, setUpdateMenuOpen] = useState(false);
   const [returnToSection, setReturnToSection] = useState<string | null>(null);
@@ -609,9 +612,10 @@ export default function ConfiguredAssetsCatalog({
     entrySkill: string,
     entityName = '',
     phase?: number,
+    setupTitle?: string,
   ) => {
     setResumeSessionId(undefined);
-    setOnboardingLaunch({ context, entrySkill, entityName, phase });
+    setOnboardingLaunch({ context, entrySkill, entityName, phase, setupTitle });
     setUpdateMenuOpen(false);
     setView('onboarding');
   };
@@ -834,7 +838,10 @@ export default function ConfiguredAssetsCatalog({
                 </button>
                 <button
                   type="button"
-                  onClick={() => launchOnboarding('new', defaultSkill)}
+                  onClick={() => {
+                    setNewSetupName('');
+                    setShowNewSetupName(true);
+                  }}
                   className="rounded bg-cyan-800 px-3 py-2 text-sm font-semibold text-white"
                 >
                   Start New Setup
@@ -853,6 +860,54 @@ export default function ConfiguredAssetsCatalog({
               </div>
             )}
           </div>
+          {showNewSetupName && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
+              <form
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="new-setup-title"
+                className="w-full max-w-md space-y-4 rounded-lg bg-white p-5 shadow-xl"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const title = newSetupName.trim();
+                  if (!title) return;
+                  launchOnboarding('new', defaultSkill, '', undefined, title);
+                  setShowNewSetupName(false);
+                }}
+              >
+                <h2 id="new-setup-title" className="text-lg font-semibold">
+                  Name this onboarding set
+                </h2>
+                <label className="grid gap-1 text-sm">
+                  Onboarding set name
+                  <input
+                    autoFocus
+                    required
+                    maxLength={120}
+                    value={newSetupName}
+                    onChange={(event) => setNewSetupName(event.target.value)}
+                    className="rounded border border-slate-300 p-2"
+                  />
+                </label>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewSetupName(false)}
+                    className="rounded border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!newSetupName.trim()}
+                    className="rounded bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  >
+                    Start setup
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
           {assetActionError && (
             <p role="alert" className="mb-3 text-sm text-rose-700">
               {assetActionError}

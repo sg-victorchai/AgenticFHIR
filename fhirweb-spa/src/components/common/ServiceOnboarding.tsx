@@ -24,6 +24,8 @@ type SessionListItem = OnboardingSessionSummary & {
   resourceTypes?: string[];
   setUnavailable?: boolean;
 };
+const sessionTitleStorageKey = (sessionId: string) =>
+  `service-onboarding-title:${sessionId}`;
 const phases = [
   'Model',
   'APIs',
@@ -219,6 +221,7 @@ export default function ServiceOnboarding({
     context?: 'new' | 'storage' | 'rule' | 'reconcile';
     phase?: number;
     entityName?: string;
+    setupTitle?: string;
   };
   startImmediately?: boolean;
   initialSessionId?: string;
@@ -321,9 +324,22 @@ export default function ServiceOnboarding({
                   set.sessionId === item.sessionId &&
                   set.status !== 'DISCARDED',
               ) || [];
+            const savedTitle = sessionStorage
+              .getItem(sessionTitleStorageKey(item.sessionId))
+              ?.trim();
+            const apiTitle = item.title?.trim();
+            const isGenericTitle = (title?: string | null) =>
+              !title || /^Onboarding session [0-9a-f-]{36}$/i.test(title);
             if (matches.length !== 1)
               return {
                 ...item,
+                ...(!isGenericTitle(apiTitle) || savedTitle
+                  ? {
+                      setTitle: !isGenericTitle(apiTitle)
+                        ? apiTitle
+                        : savedTitle,
+                    }
+                  : {}),
                 setUnavailable: sets === null || matches.length > 1,
               };
             const linked = matches[0];
@@ -341,13 +357,14 @@ export default function ServiceOnboarding({
               return {
                 ...item,
                 serviceChangeSetId: linked.serviceChangeSetId,
-                setTitle: /^Onboarding session [0-9a-f-]{36}$/i.test(
-                  linked.title,
-                )
-                  ? item.entityName
-                    ? `${item.entityName} Onboarding Set`
-                    : 'Onboarding set'
-                  : linked.title,
+                setTitle: !isGenericTitle(apiTitle)
+                  ? apiTitle
+                  : !isGenericTitle(linked.title)
+                    ? linked.title
+                    : savedTitle ||
+                      (item.entityName
+                        ? `${item.entityName} Onboarding Set`
+                        : 'Onboarding set'),
                 resourceTypes,
               };
             } catch {
@@ -443,9 +460,15 @@ export default function ServiceOnboarding({
       const entrySkill = launch?.entrySkill || defaultSkill;
       const created = await createOnboardingSession({
         ...(launch?.entityName ? { entityName: launch.entityName } : {}),
+        ...(launch?.setupTitle ? { title: launch.setupTitle } : {}),
         entrySkill,
       });
       sessionStorage.setItem('service-onboarding-session', created.sessionId);
+      if (launch?.setupTitle)
+        sessionStorage.setItem(
+          sessionTitleStorageKey(created.sessionId),
+          launch.setupTitle,
+        );
       const variant =
         launch?.context ||
         (entrySkill === storageSkill
@@ -839,6 +862,9 @@ export default function ServiceOnboarding({
     setAbandonmentError(null);
     try {
       await abandonOnboardingSession(abandoningSession.sessionId);
+      sessionStorage.removeItem(
+        sessionTitleStorageKey(abandoningSession.sessionId),
+      );
       sessionStorage.removeItem(
         `service-onboarding-context:${abandoningSession.sessionId}`,
       );
@@ -1308,7 +1334,7 @@ export default function ServiceOnboarding({
                 onChange={(event) => {
                   setDraft(event.target.value);
                   if (sessionId)
-                    localStorage.setItem(
+                    sessionStorage.setItem(
                       `service-onboarding-draft:${sessionId}`,
                       event.target.value,
                     );
@@ -1486,9 +1512,8 @@ export default function ServiceOnboarding({
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
                   Onboarding set:{' '}
-                  {item.setUnavailable
-                    ? 'Unavailable'
-                    : item.setTitle || 'Not linked'}
+                  {item.setTitle ||
+                    (item.setUnavailable ? 'Unavailable' : 'Not linked')}
                   {item.resourceTypes?.length
                     ? ` · Resources: ${item.resourceTypes.join(', ')}`
                     : ''}
@@ -1587,9 +1612,8 @@ export default function ServiceOnboarding({
                       {item.entityName || 'Not recorded'}
                     </td>
                     <td className="px-3 py-3">
-                      {item.setUnavailable
-                        ? 'Unavailable'
-                        : item.setTitle || 'Not linked'}
+                      {item.setTitle ||
+                        (item.setUnavailable ? 'Unavailable' : 'Not linked')}
                       {item.resourceTypes?.length ? (
                         <span className="block text-xs text-slate-500">
                           {item.resourceTypes.join(', ')}
