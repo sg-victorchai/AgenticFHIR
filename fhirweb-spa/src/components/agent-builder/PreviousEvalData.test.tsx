@@ -3,6 +3,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
   waitFor,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -140,9 +141,13 @@ describe('PreviousEvalData', () => {
       />,
     );
     await waitFor(() =>
-      expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe(
-        'completed-job',
-      ),
+      expect(
+        (
+          screen.getByRole('combobox', {
+            name: 'Seed job',
+          }) as HTMLSelectElement
+        ).value,
+      ).toBe('completed-job'),
     );
     expect(screen.getByText('saved-tenant')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Submit Eval' }));
@@ -191,8 +196,8 @@ describe('PreviousEvalData', () => {
         onSubmit={vi.fn()}
       />,
     );
-    await screen.findByRole('combobox');
-    fireEvent.change(screen.getByRole('combobox'), {
+    await screen.findByRole('combobox', { name: 'Seed job' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Seed job' }), {
       target: { value: 'failed-job' },
     });
     expect(
@@ -222,7 +227,9 @@ describe('PreviousEvalData', () => {
     );
     expect(await screen.findByRole('alert')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh seed jobs' }));
-    expect(await screen.findByRole('combobox')).toBeTruthy();
+    expect(
+      await screen.findByRole('combobox', { name: 'Seed job' }),
+    ).toBeTruthy();
   });
 
   it('loads seed-scoped run history and opens the full run detail', async () => {
@@ -333,7 +340,11 @@ describe('PreviousEvalData', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'View' }));
+    fireEvent.click(
+      await within(
+        await screen.findByTestId('seed-run-row-run-new'),
+      ).findByRole('button', { name: 'View' }),
+    );
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'Set CarePlan as expected output',
@@ -347,7 +358,12 @@ describe('PreviousEvalData', () => {
     );
     expect(await screen.findByText(/Gold bundle set/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    const createdResources = screen
+      .getByRole('heading', { name: 'Agent-created resources' })
+      .closest('section')!;
+    fireEvent.click(
+      within(createdResources).getAllByRole('button', { name: 'View' })[0],
+    );
     expect(
       await screen.findByRole('dialog', {
         name: 'CarePlan raw FHIR resource',
@@ -426,7 +442,11 @@ describe('PreviousEvalData', () => {
         })) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    fireEvent.click(
+      within(screen.getByTestId('seed-run-row-run-new')).getByRole('button', {
+        name: 'View',
+      }),
+    );
     await screen.findByText('Evaluation run details');
     fireEvent.click(screen.getByRole('button', { name: 'Tear down sandbox' }));
     expect(screen.getByRole('alertdialog')).toBeTruthy();

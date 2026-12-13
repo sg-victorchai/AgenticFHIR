@@ -12,13 +12,15 @@ import {
   useUpdateResourceMutation
 } from '../../services/fhir/client';
 import { getOperationOutcomeMessage } from '../../utils/fhirError';
+import { getPatientDisplayName } from '../../utils/patientDisplayName';
+import { PatientOutletContext } from '../../types/patientOutletContext';
 
 const EncounterCrudPage: React.FC = () => {
   const { id: patientId, resourceId } = useParams<{
     id: string;
     resourceId?: string;
   }>();
-  const patient = useOutletContext<any>();
+  const { patient } = useOutletContext<PatientOutletContext>();
   const navigate = useNavigate();
 
   // State to control view/edit mode - new records start in edit mode, existing in view mode
@@ -89,8 +91,7 @@ const EncounterCrudPage: React.FC = () => {
     ],
     subject: {
       reference: `Patient/${patientId}`,
-      display: `${patient?.name?.[0]?.given?.[0] || ''} ${patient?.name?.[0]?.family || ''
-        }`,
+      display: getPatientDisplayName(patient),
     },
     actualPeriod: {
       start: new Date().toISOString(),
@@ -123,8 +124,10 @@ const EncounterCrudPage: React.FC = () => {
     );
 
   // Mutations
-  const [, { isLoading: isCreating }] = useCreateResourceMutation();
-  const [, { isLoading: isUpdating }] = useUpdateResourceMutation();
+  const [createResource, { isLoading: isCreating }] =
+    useCreateResourceMutation();
+  const [updateResource, { isLoading: isUpdating }] =
+    useUpdateResourceMutation();
   const [deleteResource, { isLoading: isDeleting }] =
     useDeleteResourceMutation();
 
@@ -631,7 +634,16 @@ const EncounterCrudPage: React.FC = () => {
       });
 
       if (resourceId) {
+        await updateResource({
+          resourceType: 'Encounter',
+          id: resourceId,
+          resource: cleanedFormData,
+        });
       } else {
+        await createResource({
+          resourceType: 'Encounter',
+          resource: cleanedFormData,
+        });
       }
 
       // Only navigate back if operation was successful
@@ -922,28 +934,6 @@ const EncounterCrudPage: React.FC = () => {
       )}
     </div>
   );
-};
-
-// Helper function to get patient display name prioritizing HumanName.text
-const getPatientDisplayName = (patient: any): string => {
-  if (!patient || !patient.name || !patient.name.length) {
-    return '';
-  }
-
-  // First check if HumanName.text is available
-  if (patient.name[0].text) {
-    return patient.name[0].text;
-  }
-
-  // Otherwise concatenate given and family name
-  const given = patient.name[0].given ? patient.name[0].given[0] || '' : '';
-  const family = patient.name[0].family || '';
-
-  if (given || family) {
-    return `${given} ${family}`.trim();
-  }
-
-  return '';
 };
 
 export default EncounterCrudPage;

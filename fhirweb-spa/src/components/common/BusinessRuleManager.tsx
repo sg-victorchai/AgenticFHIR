@@ -6,6 +6,9 @@ import {
   deleteBusinessRule,
   replaceBusinessRule,
 } from '../../services/configuredAssetsService';
+import CrossResourceCheckFields, {
+  CheckItem,
+} from './CrossResourceCheckFields';
 
 const plugins = [
   ['fhirpath-guard', 'Validate fields and FHIR structure'],
@@ -16,7 +19,6 @@ const plugins = [
 ] as const;
 
 type RuleItem = { expression: string; message: string };
-type CheckItem = { query: string; minCount: string; message: string };
 type MutationItem = { expression: string };
 type AssignmentItem = {
   expression: string;
@@ -119,6 +121,12 @@ function RuleEditor({
 
   const update = (patch: Partial<BusinessRuleWrite>) =>
     setForm((current) => ({ ...current, ...patch }));
+  const updateCheck = (index: number, patch: Partial<CheckItem>) =>
+    setChecks((rows) =>
+      rows.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row,
+      ),
+    );
 
   const properties = () => {
     switch (form.pluginId) {
@@ -358,88 +366,19 @@ function RuleEditor({
           </fieldset>
         )}
         {form.pluginId === 'cross-resource-check' && (
-          <fieldset className="mt-5 space-y-3">
-            <legend className="mb-2 text-sm font-semibold">
-              Prerequisite checks
-            </legend>
-            {checks.map((item, index) => (
-              <div
-                key={index}
-                className="grid gap-2 sm:grid-cols-[2fr_90px_2fr_auto]"
-              >
-                <input
-                  aria-label={`Search query ${index + 1}`}
-                  value={item.query}
-                  onChange={(event) =>
-                    setChecks((rows) =>
-                      rows.map((row, rowIndex) =>
-                        rowIndex === index
-                          ? { ...row, query: event.target.value }
-                          : row,
-                      ),
-                    )
-                  }
-                  placeholder="Patient?_id={subject.idPart}&active=true"
-                  className="rounded border border-slate-300 px-3 py-2 font-mono text-xs"
-                />
-                <input
-                  aria-label={`Minimum count ${index + 1}`}
-                  type="number"
-                  min="0"
-                  value={item.minCount}
-                  onChange={(event) =>
-                    setChecks((rows) =>
-                      rows.map((row, rowIndex) =>
-                        rowIndex === index
-                          ? { ...row, minCount: event.target.value }
-                          : row,
-                      ),
-                    )
-                  }
-                  className="rounded border border-slate-300 px-2 py-2"
-                />
-                <input
-                  aria-label={`Check message ${index + 1}`}
-                  value={item.message}
-                  onChange={(event) =>
-                    setChecks((rows) =>
-                      rows.map((row, rowIndex) =>
-                        rowIndex === index
-                          ? { ...row, message: event.target.value }
-                          : row,
-                      ),
-                    )
-                  }
-                  placeholder="Failure message"
-                  className="rounded border border-slate-300 px-3 py-2 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setChecks((rows) =>
-                      rows.filter((_, rowIndex) => rowIndex !== index),
-                    )
-                  }
-                  className="px-2 text-rose-700"
-                  aria-label={`Remove check ${index + 1}`}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              onClick={() =>
-                setChecks((rows) => [
-                  ...rows,
-                  { query: '', minCount: '1', message: '' },
-                ])
-              }
-              className="text-sm font-medium text-cyan-800"
-            >
-              + Add check
-            </button>
-          </fieldset>
+          <CrossResourceCheckFields
+            checks={checks}
+            onCheckChange={updateCheck}
+            onCheckRemove={(index) =>
+              setChecks((rows) => rows.filter((_, rowIndex) => rowIndex !== index))
+            }
+            onCheckAdd={() =>
+              setChecks((rows) => [
+                ...rows,
+                { query: '', minCount: '1', message: '' },
+              ])
+            }
+          />
         )}
         {form.pluginId === 'fhirpath-enrichment' && (
           <fieldset className="mt-5 space-y-3">

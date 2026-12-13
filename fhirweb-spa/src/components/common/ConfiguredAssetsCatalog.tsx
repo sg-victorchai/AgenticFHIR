@@ -12,12 +12,8 @@ import {
   listConfiguredAssets,
   listWorkflowDefinitions,
   removeConfiguredAssetWorkflow,
-  WorkflowAction,
-  WorkflowConditionalRoute,
   WorkflowDefinition,
   WorkflowMutation,
-  WorkflowPrerequisite,
-  WorkflowStage,
 } from '../../services/configuredAssetsService';
 import BusinessRuleManager from './BusinessRuleManager';
 import EventTriggerManager from './EventTriggerManager';
@@ -34,150 +30,23 @@ import ServiceDetailSummary from '../service-builder/ServiceDetailSummary';
 import ConfiguredAssetsToolbar from '../service-builder/ConfiguredAssetsToolbar';
 import WorkflowAssignmentDialog from '../service-builder/WorkflowAssignmentDialog';
 import AssignedWorkflowSummary from '../service-builder/AssignedWorkflowSummary';
+import {
+  conditionalRoutes,
+  isTerminalStage,
+  orderWorkflowStages,
+  transitionAction,
+  workflowConditionalRoutes,
+  workflowPrerequisites,
+  workflowPrimaryPath,
+  workflowTerminalRoutes,
+  workflowTransitionCount,
+} from '../service-builder/configuredAssetsWorkflowModel';
 
 const messageFor = (error: unknown) =>
   error instanceof Error ? error.message : 'Unable to load configured assets.';
 const controlClass =
   'rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100';
 const defaultSkill = 'fhir4java-model-resource-entity';
-
-const workflowPrerequisites = (value: unknown): WorkflowPrerequisite[] => {
-  const entries = Array.isArray(value) ? value : value ? [value] : [];
-  return entries.filter(
-    (entry): entry is WorkflowPrerequisite =>
-      Boolean(entry) && typeof entry === 'object',
-  );
-};
-
-const conditionalRoutes = (value: unknown): WorkflowConditionalRoute[] => {
-  const entries = Array.isArray(value) ? value : value ? [value] : [];
-  return entries.flatMap((entry) => {
-    if (!entry || typeof entry !== 'object') return [];
-    const route = entry as Record<string, unknown>;
-    const stage = route.toStage ?? route.stage;
-    if (typeof stage !== 'string') return [];
-    return [
-      {
-        ...(typeof route.conditionQuery === 'string'
-          ? { conditionQuery: route.conditionQuery }
-          : typeof route.condition === 'string'
-            ? { conditionQuery: route.condition }
-            : {}),
-        toStage: stage,
-        fhirMutation: Array.isArray(route.fhirMutation)
-          ? (route.fhirMutation as WorkflowMutation[])
-          : undefined,
-      },
-    ];
-  });
-};
-
-const transitionAction = (action: WorkflowAction) =>
-  action.actionType?.toLowerCase() === 'transition';
-
-const transitionTargets = (action: WorkflowAction) => [
-  ...conditionalRoutes(action.conditionalToStage).map((route) => route.toStage),
-  ...(action.toStage ? [action.toStage] : []),
-];
-
-const isTerminalStage = (stage: WorkflowStage) =>
-  stage.uiHint?.terminal === true || !(stage.action?.length ?? 0);
-
-const orderWorkflowStages = (stages: WorkflowStage[]): WorkflowStage[] => {
-  const byId = new Map(stages.map((stage) => [stage.stageId, stage]));
-  const incoming = new Set(
-    stages.flatMap((stage) =>
-      (stage.action ?? []).filter(transitionAction).flatMap(transitionTargets),
-    ),
-  );
-  const ordered: WorkflowStage[] = [];
-  const visited = new Set<string>();
-  const visit = (stageId: string) => {
-    if (visited.has(stageId)) return;
-    visited.add(stageId);
-    const stage = byId.get(stageId);
-    if (!stage) return;
-    if (isTerminalStage(stage)) return;
-    ordered.push(stage);
-    (stage.action ?? [])
-      .filter(transitionAction)
-      .flatMap(transitionTargets)
-      .forEach(visit);
-  };
-
-  stages
-    .filter((stage) => !incoming.has(stage.stageId) && !isTerminalStage(stage))
-    .forEach((stage) => visit(stage.stageId));
-  stages
-    .filter((stage) => !isTerminalStage(stage) && !visited.has(stage.stageId))
-    .forEach((stage) => visit(stage.stageId));
-  return [...ordered, ...stages.filter((stage) => isTerminalStage(stage))];
-};
-
-const workflowPrimaryPath = (stages: WorkflowStage[]): string[] => {
-  const byId = new Map(stages.map((stage) => [stage.stageId, stage]));
-  const incoming = new Set(
-    stages.flatMap((stage) =>
-      (stage.action ?? []).filter(transitionAction).flatMap(transitionTargets),
-    ),
-  );
-  const start = stages.find(
-    (stage) => !incoming.has(stage.stageId) && !isTerminalStage(stage),
-  );
-  if (!start) return [];
-
-  const path: string[] = [];
-  const visited = new Set<string>();
-  let current: WorkflowStage | undefined = start;
-  while (current && !visited.has(current.stageId)) {
-    visited.add(current.stageId);
-    path.push(current.stageId);
-    const destinations = (current.action ?? [])
-      .filter(transitionAction)
-      .flatMap((action) => [
-        ...(action.toStage ? [action.toStage] : []),
-        ...conditionalRoutes(action.conditionalToStage).map(
-          (route) => route.toStage,
-        ),
-      ]);
-    const nextActive = destinations.find((id) => {
-      const candidate = byId.get(id);
-      return candidate && !isTerminalStage(candidate);
-    });
-    if (nextActive) {
-      current = byId.get(nextActive);
-      continue;
-    }
-    const terminal = destinations.find((id) => {
-      const candidate = byId.get(id);
-      return candidate && isTerminalStage(candidate);
-    });
-    if (terminal) path.push(terminal);
-    break;
-  }
-  return path;
-};
-
-const workflowTerminalRoutes = (
-  stages: WorkflowStage[],
-  primaryPath: string[],
-) =>
-  stages.flatMap((stage) =>
-    (stage.action ?? [])
-      .filter(transitionAction)
-      .flatMap((action) => transitionTargets(action))
-      .filter((target) => {
-        const targetStage = stages.find(
-          (candidate) => candidate.stageId === target,
-        );
-        return (
-          targetStage &&
-          isTerminalStage(targetStage) &&
-          !primaryPath.includes(target)
-        );
-      })
-      .map((target) => `${stage.stageId} → ${target}`),
-  );
 
 function WorkflowMutationDetails({
   mutations,
@@ -468,32 +337,12 @@ export default function ConfiguredAssetsCatalog({
     : [];
   const workflowStages = orderWorkflowStages(workflow?.stage ?? []);
   const primaryWorkflowPath = workflowPrimaryPath(workflowStages);
-  const conditionalWorkflowRoutes = workflowStages.flatMap((stage) =>
-    (stage.action ?? []).filter(transitionAction).flatMap((action) =>
-      conditionalRoutes(action.conditionalToStage).map((route) => ({
-        from: stage.stageId,
-        condition: route.conditionQuery,
-        to: route.toStage,
-      })),
-    ),
-  );
+  const conditionalWorkflowRoutes = workflowConditionalRoutes(workflowStages);
   const terminalWorkflowRoutes = workflowTerminalRoutes(
     workflowStages,
     primaryWorkflowPath,
   );
-  const transitionCount = workflowStages.reduce((count, stage) => {
-    const actions = (stage.action ?? []).filter(transitionAction);
-    return (
-      count +
-      actions.reduce(
-        (total, action) =>
-          total +
-          (action.toStage ? 1 : 0) +
-          conditionalRoutes(action.conditionalToStage).length,
-        0,
-      )
-    );
-  }, 0);
+  const transitionCount = workflowTransitionCount(workflowStages);
 
   const openWorkflowDialog = () => {
     setWorkflowIdentifier(detail?.workflowName || '');

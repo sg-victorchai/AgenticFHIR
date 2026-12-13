@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { useDispatch } from 'react-redux';
-import AgentResponseFormatter from '../common/AgentResponseFormatter';
+import { AgentConversationTranscript } from './AgentConversationTranscript';
 import {
   ConversationMessage,
   AgentEndpointConfig,
@@ -976,55 +976,12 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
       )}
 
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
-        {conversations.length === 0 && mode === 'modal' ? (
-          <div className="text-center py-8 text-gray-500">
-            <p className="text-sm">
-              Ask a question about your health. I&apos;ll help explain your
-              medical information.
-            </p>
-          </div>
-        ) : (
-          conversations.map((msg, idx) => (
-            <div
-              key={idx}
-              className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-            >
-              <div
-                className={
-                  msg.role === 'user'
-                    ? 'max-w-xs md:max-w-md lg:max-w-lg rounded-lg px-4 py-2 bg-blue-600 text-white'
-                    : 'w-full min-w-0 max-w-[90%]'
-                }
-              >
-                {msg.role === 'agent' ? (
-                  <AgentResponseFormatter
-                    response={{
-                      text: msg.content,
-                      confidence: msg.metadata?.confidence || 0.5,
-                      sources: msg.metadata?.sources || [],
-                      disclaimer: msg.metadata?.disclaimer,
-                      executionTimeMs: msg.metadata?.executionTimeMs,
-                      tokensUsed: msg.metadata?.tokensUsed,
-                      costBreakdown: msg.metadata?.costBreakdown,
-                      groundingEvidence: msg.metadata?.groundingEvidence,
-                      reasoningTrace: msg.metadata?.reasoningTrace,
-                    }}
-                    compact={true}
-                    resourceActions={{
-                      allowEdit: isClinician,
-                      editableResourceIds: conversations.flatMap(
-                        (message) => message.metadata?.createdResourceIds || [],
-                      ),
-                      editableSince: sessionStartedAtRef.current,
-                    }}
-                  />
-                ) : (
-                  <p className="text-sm">{msg.content}</p>
-                )}
-              </div>
-            </div>
-          ))
-        )}
+        <AgentConversationTranscript
+          conversations={conversations}
+          mode={mode}
+          isClinician={isClinician}
+          editableSince={sessionStartedAtRef.current}
+        />
 
         {loading && (
           <div className="flex justify-start">

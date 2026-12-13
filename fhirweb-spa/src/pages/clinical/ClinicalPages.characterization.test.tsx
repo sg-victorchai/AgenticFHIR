@@ -64,7 +64,14 @@ function mount(page: React.ReactElement, crud = false) {
         <Route
           element={
             <Outlet
-              context={{ name: [{ given: ['Ada'], family: 'Patient' }] }}
+                context={{
+                  patient: {
+                    resourceType: 'Patient',
+                    id: 'patient-1',
+                    name: [{ text: 'Ada Patient', given: ['Ada'], family: 'Patient' }],
+                  },
+                  patientId: 'patient-1',
+                }}
             />
           }
         >
@@ -95,6 +102,10 @@ beforeEach(() => {
     resourceType: 'Encounter',
     id: 'encounter-1',
     status: 'in-progress',
+    subject: {
+      reference: 'Patient/patient-1',
+      display: 'Ada Patient',
+    },
     actualPeriod: { start: '2026-12-12T08:30:00+08:00' },
     location: [
       {
@@ -337,14 +348,25 @@ describe('clinical page characterization', () => {
     });
   });
 
-  it('preserves the existing encounter submit navigation without adding transport', async () => {
+  it('updates the route encounter with its patient subject before navigating', async () => {
     mount(<EncounterCrudPage />, true);
     fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(api.update).toHaveBeenCalledWith({
+      resourceType: 'Encounter',
+      id: 'encounter-1',
+      resource: expect.objectContaining({
+        resourceType: 'Encounter',
+        subject: {
+          reference: 'Patient/patient-1',
+          display: 'Ada Patient',
+        },
+      }),
+    });
     expect(
       await screen.findByText('Encounter destination'),
     ).toBeInTheDocument();
     expect(api.create).not.toHaveBeenCalled();
-    expect(api.update).not.toHaveBeenCalled();
   });
 });

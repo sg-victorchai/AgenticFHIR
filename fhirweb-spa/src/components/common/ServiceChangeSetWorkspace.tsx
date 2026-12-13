@@ -26,159 +26,35 @@ import ChangeSetSandboxTests from '../service-builder/ChangeSetSandboxTests';
 import ChangeSetList from '../service-builder/ChangeSetList';
 import ChangeSetResources from '../service-builder/ChangeSetResources';
 import {
+  changeActionLabel,
+  changeItemName,
+  changeSetStatusLabel,
+  changeSetTitle,
+  changeTimestamp,
+  formatTimestamp,
   humanizeResourceName,
+  linkedJsonParts,
+  onboardingSessionId,
+  safeHttpUrl,
   storageBindingResource,
 } from '../service-builder/changeSetModel';
 
-const onboardingSessionId = (title: string) =>
-  title.match(/^Onboarding session\s+([0-9a-f-]{36})$/i)?.[1];
-
-const changeSetStatusLabel = (status: string) =>
-  status
-    .toLowerCase()
-    .split('_')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ');
-
-const safeHttpUrl = (value: string) => {
-  try {
-    const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) ? value : null;
-  } catch {
-    return null;
-  }
-};
-
-const linkedJson = (value: unknown) => {
-  const json = JSON.stringify(value, null, 2) ?? String(value);
-  return json.split(/(https?:\/\/[^\s"<>]+)/gi).map((part, index) => {
-    if (!/^https?:\/\//i.test(part)) return part;
-    if (!safeHttpUrl(part)) return part;
-    return (
+const renderLinkedJson = (value: unknown) =>
+  linkedJsonParts(value).map((part, index) =>
+    typeof part === 'string' ? (
+      part
+    ) : (
       <a
-        key={`${index}-${part}`}
-        href={part}
+        key={`${index}-${part.href}`}
+        href={part.href}
         target="_blank"
         rel="noopener noreferrer"
         className="text-cyan-800 underline underline-offset-2"
       >
-        {part}
+        {part.text}
       </a>
-    );
-  });
-};
-
-const changeSetTitle = (
-  title: string,
-  sessionNames: Record<string, string>,
-  items?: ServiceChangeSet['items'],
-) => {
-  const sessionId = onboardingSessionId(title);
-  if (!sessionId) return title || 'New Onboarding Set';
-  const resourceName =
-    sessionNames[sessionId] ||
-    items?.find((item) => item.type === 'RESOURCE_CONFIG')?.key;
-  return resourceName
-    ? `${humanizeResourceName(resourceName)} Onboarding Set`
-    : 'Onboarding Set';
-};
-
-const formatTimestamp = (value?: string | null) => {
-  if (!value) return 'Not available';
-  const timestamp = new Date(value);
-  return Number.isNaN(timestamp.getTime())
-    ? 'Not available'
-    : timestamp.toLocaleString();
-};
-
-const changeTimestamp = (
-  item: NonNullable<ServiceChangeSet['items']>[number],
-) =>
-  item.changedAt && !Number.isNaN(Date.parse(item.changedAt))
-    ? item.changedAt
-    : undefined;
-
-const changeTypeLabel = (
-  item: NonNullable<ServiceChangeSet['items']>[number],
-) => {
-  if (item.type === 'CONFORMANCE') {
-    if (item.key.includes('/StructureDefinition/'))
-      return 'resource definition';
-    if (item.key.includes('/SearchParameter/')) return 'search parameter';
-    if (item.key.includes('/OperationDefinition/'))
-      return 'operation definition';
-    return 'conformance definition';
-  }
-  return (
-    {
-      RESOURCE_CONFIG: 'resource configuration',
-      OPERATION: 'extended operation',
-      BUSINESS_RULE: 'business rule',
-      EVENT_TRIGGER: 'event trigger',
-      SUBSCRIPTION_TOPIC: 'event topic',
-      WORKFLOW_DEFINITION: 'workflow definition',
-      WORKFLOW_ASSIGNMENT: 'workflow assignment',
-      STORAGE_BINDING: 'data source binding',
-      STORAGE_MAPPING: 'data mapping',
-      STORAGE_DDL: 'database table definition',
-      EMAIL_TEMPLATE: 'email template',
-      TERMINOLOGY_CONCEPT: 'terminology concept',
-    }[item.type] || humanizeResourceName(item.type.toLowerCase())
+    ),
   );
-};
-
-const changeActionLabel = (
-  item: NonNullable<ServiceChangeSet['items']>[number],
-) => {
-  const operation =
-    (
-      { CREATE: 'Add', UPDATE: 'Update', DELETE: 'Remove' } as Record<
-        string,
-        string
-      >
-    )[item.action] || humanizeResourceName(item.action.toLowerCase());
-  return `${operation} ${changeTypeLabel(item)}`;
-};
-
-const changeItemName = (
-  item: NonNullable<ServiceChangeSet['items']>[number],
-) => {
-  const key = item.key;
-  if (item.type === 'RESOURCE_CONFIG') return humanizeResourceName(key);
-  if (item.type === 'BUSINESS_RULE' || item.type === 'EVENT_TRIGGER')
-    return humanizeResourceName(key);
-  const content =
-    item.proposedContent ?? item.promotedContent ?? item.previousContent;
-  const definition =
-    content && typeof content === 'object'
-      ? (content as Record<string, unknown>)
-      : {};
-  if (item.type === 'CONFORMANCE') {
-    if (key.includes('/StructureDefinition/')) {
-      const name = definition.title || definition.name;
-      if (typeof name === 'string' && name) return name;
-    }
-    if (key.includes('/SearchParameter/')) {
-      const code = definition.code;
-      const base = definition.base;
-      const resource = Array.isArray(base)
-        ? base.find((entry): entry is string => typeof entry === 'string')
-        : typeof base === 'string'
-          ? base
-          : undefined;
-      const baseName = resource?.split('/').filter(Boolean).pop();
-      if (typeof code === 'string' && code)
-        return baseName ? `${humanizeResourceName(baseName)} · ${code}` : code;
-    }
-    const resourceName = key.match(
-      /(?:StructureDefinition|SearchParameter|OperationDefinition)\/([^/?-]+)/,
-    )?.[1];
-    if (resourceName) return humanizeResourceName(resourceName);
-  }
-  return safeHttpUrl(key)
-    ? key.split('/').filter(Boolean).pop() || key
-    : humanizeResourceName(key);
-};
 
 export default function ServiceChangeSetWorkspace({
   initialId,
@@ -889,7 +765,7 @@ export default function ServiceChangeSetWorkspace({
               linkedSession={linkedSession}
               sessionLoadError={sessionLoadError}
               onOpenSession={onOpenSession}
-              renderImpact={linkedJson}
+              renderImpact={renderLinkedJson}
             />
           )}
           {detailSection === 'review' && (
@@ -1125,7 +1001,7 @@ export default function ServiceChangeSetWorkspace({
                                 Previous
                               </p>
                               <pre className="overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3 text-xs">
-                                {linkedJson(item.previousContent)}
+                                {renderLinkedJson(item.previousContent)}
                               </pre>
                             </>
                           )}
@@ -1138,7 +1014,7 @@ export default function ServiceChangeSetWorkspace({
                                   : 'Proposed'}
                               </p>
                               <pre className="overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3 text-xs">
-                                {linkedJson(
+                                {renderLinkedJson(
                                   item.promotedContent ?? item.proposedContent,
                                 )}
                               </pre>
