@@ -767,6 +767,63 @@ export const fhirApi = createApi({
       },
     }),
 
+    transitionEncounter: builder.mutation<
+      Resource,
+      { id: string; actionId: string; actorRole: string }
+    >({
+      queryFn: async ({ id, actionId, actorRole }) => {
+        try {
+          const client = await createFHIRClient();
+          const workflowBundle = (await client.search({
+            resourceType: 'WorkflowInstance',
+            searchParams: {
+              status: 'active',
+              'subject-reference': `Encounter/${id}`,
+            },
+          })) as Bundle<Resource>;
+          const workflowInstance = workflowBundle.entry
+            ?.map((entry) => entry.resource)
+            .find(
+              (resource) =>
+                resource?.resourceType === 'WorkflowInstance' && resource.id,
+            );
+          if (!workflowInstance?.id) {
+            throw new Error(
+              `No active workflow instance found for Encounter/${id}`,
+            );
+          }
+          const result = await client.operation({
+            resourceType: 'WorkflowInstance',
+            id: workflowInstance.id,
+            name: '$transition',
+            input: {
+              resourceType: 'Parameters',
+              parameter: [
+                { name: 'actionId', valueString: actionId },
+                { name: 'actorRole', valueString: actorRole },
+              ],
+            },
+          });
+          return { data: result as Resource };
+        } catch (error: any) {
+          console.error('Error transitioning encounter:', error);
+          return {
+            error: {
+              status: error.response?.status || 'FETCH_ERROR',
+              data: error.response?.data || null,
+              error: `HTTP ${error.response?.status || 'ERROR'}: ${
+                error.message || 'Unknown error'
+              }`,
+            },
+          };
+        }
+      },
+      invalidatesTags: (_result, _error, { id }) => [
+        { type: 'Encounter', id },
+        'Encounter',
+      ],
+    }),
+
     deleteResource: builder.mutation<
       void,
       { resourceType: string; id: string }
@@ -1231,6 +1288,7 @@ export const {
   useGoToPageMutation,
   useCreateResourceMutation,
   useUpdateResourceMutation,
+  useTransitionEncounterMutation,
   useDeleteResourceMutation,
   useGetResourceByIdQuery,
   useLazyGetResourceByIdQuery,

@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   loading: false,
   create: vi.fn(),
   update: vi.fn(),
+  transition: vi.fn(),
   remove: vi.fn(),
   search: vi.fn(),
   emptyBundle: { entry: [] },
@@ -43,6 +44,7 @@ vi.mock('../../services/fhir/client', () => ({
   },
   useCreateResourceMutation: () => [api.create, { isLoading: false }],
   useUpdateResourceMutation: () => [api.update, { isLoading: false }],
+  useTransitionEncounterMutation: () => [api.transition, { isLoading: false }],
   useDeleteResourceMutation: () => [api.remove, { isLoading: false }],
   useGetPractitionersQuery: () => ({ data: api.emptyBundle }),
   useGetOrganizationsQuery: () => ({ data: api.emptyBundle }),
@@ -119,6 +121,7 @@ beforeEach(() => {
   };
   api.create.mockResolvedValue({ data: { id: 'created-1' } });
   api.update.mockResolvedValue({ data: api.encounter });
+  api.transition.mockResolvedValue({ data: api.encounter });
   api.remove.mockResolvedValue({ data: {} });
 });
 
@@ -136,35 +139,23 @@ describe('clinical page characterization', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('completes the active consultation location before appending medication and navigating', async () => {
+  it('completes the consultation through its configured workflow action before navigating', async () => {
     mount(<ClinicalConsultPage />);
     fireEvent.click(
       screen.getAllByRole('button', { name: /Finish Consult/ })[0],
     );
-    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
-    const payload = api.update.mock.calls[0][0];
-    expect(payload).toMatchObject({
-      resourceType: 'Encounter',
+    await waitFor(() => expect(api.transition).toHaveBeenCalledOnce());
+    expect(api.transition).toHaveBeenCalledWith({
       id: 'encounter-1',
-      resource: {
-        status: 'in-progress',
-        location: [
-          {
-            status: 'completed',
-            period: { start: '2026-12-12T00:30:00Z', end: expect.any(String) },
-          },
-          {
-            status: 'planned',
-            location: { identifier: { value: 'medication' } },
-          },
-        ],
-      },
+      actionId: 'apply-complete-consult',
+      actorRole: 'Clinician',
     });
+    expect(api.update).not.toHaveBeenCalled();
     expect(await screen.findByText('Queue destination')).toBeInTheDocument();
   });
 
   it('keeps failed completion on the consultation page', async () => {
-    api.update.mockResolvedValue({ error: {} });
+    api.transition.mockResolvedValue({ error: {} });
     mount(<ClinicalConsultPage />);
     fireEvent.click(
       screen.getAllByRole('button', { name: /Finish Consult/ })[0],
@@ -173,6 +164,7 @@ describe('clinical page characterization', () => {
       (await screen.findAllByText(/Failed to finish consult/)).length,
     ).toBeGreaterThan(0);
     expect(screen.queryByText('Queue destination')).not.toBeInTheDocument();
+    expect(api.update).not.toHaveBeenCalled();
   });
 
   it('deletes the encounter identified by the route only after confirmation', async () => {

@@ -29,7 +29,7 @@ import {
   useGetPatientQuery,
   useGetResourceByIdQuery,
   useSearchByEncounterQuery,
-  useUpdateResourceMutation,
+  useTransitionEncounterMutation,
 } from '../../services/fhir/client';
 import { getOperationOutcomeMessage } from '../../utils/fhirError';
 
@@ -45,8 +45,8 @@ const ClinicalConsultPage: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [createResource, { isLoading: isCreating }] =
     useCreateResourceMutation();
-  const [updateResource, { isLoading: isFinishing }] =
-    useUpdateResourceMutation();
+  const [transitionEncounter, { isLoading: isFinishing }] =
+    useTransitionEncounterMutation();
 
   const { data: patient } = useGetPatientQuery(patientId!);
   const { data: encounterResource } = useGetResourceByIdQuery(
@@ -79,13 +79,13 @@ const ClinicalConsultPage: React.FC = () => {
 
   const patientName = patient
     ? patient.name?.[0]?.text ||
-    [
-      patient.name?.[0]?.prefix?.join(' '),
-      patient.name?.[0]?.given?.join(' '),
-      patient.name?.[0]?.family,
-    ]
-      .filter(Boolean)
-      .join(' ')
+      [
+        patient.name?.[0]?.prefix?.join(' '),
+        patient.name?.[0]?.given?.join(' '),
+        patient.name?.[0]?.family,
+      ]
+        .filter(Boolean)
+        .join(' ')
     : '';
 
   const encounterReason =
@@ -337,44 +337,17 @@ const ClinicalConsultPage: React.FC = () => {
   const handleFinishConsult = async () => {
     setFinishError('');
     if (!encounterResource || !encounterId) return;
-    // Transition: in-consultation → awaiting-medication
-    // Mark in-consultation entry as completed (with end time), push medication entry
-    const enc = encounterResource as Encounter;
-    const now = new Date().toISOString();
-    const locs = [...((enc.location || []) as any[])];
-    const idx = locs.reduceRight(
-      (found: number, l: any, i: number) =>
-        found === -1 &&
-          l?.location?.identifier?.value === 'in-consultation' &&
-          (l.status === 'active' || l.status === 'planned')
-          ? i
-          : found,
-      -1,
-    );
-    if (idx >= 0) {
-      const existing = locs[idx];
-      locs[idx] = {
-        ...existing,
-        status: 'completed',
-        period: { ...(existing.period || {}), end: now },
-      };
-    }
-    locs.push({
-      location: { identifier: { value: 'medication' } },
-      status: 'planned',
-    });
-    const updated = { ...enc, status: 'in-progress' as const, location: locs };
-    const result = await updateResource({
-      resourceType: 'Encounter',
-      id: encounterId!,
-      resource: updated as unknown as Encounter,
+    const result = await transitionEncounter({
+      id: encounterId,
+      actionId: 'apply-complete-consult',
+      actorRole: 'Clinician',
     });
     if ('data' in result) {
       navigate('/queue');
     } else {
       setFinishError(
         getOperationOutcomeMessage('error' in result ? result.error : null) ||
-        'Failed to finish consult. Please try again.',
+          'Failed to finish consult. Please try again.',
       );
     }
   };
@@ -476,18 +449,20 @@ const ClinicalConsultPage: React.FC = () => {
                   <button
                     key={step.id}
                     onClick={() => setActiveTab(step.id)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm text-left transition-colors ${activeTab === step.id
-                      ? 'bg-blue-50 text-blue-700 font-semibold border-r-2 border-blue-600'
-                      : 'text-gray-600 hover:bg-gray-100 hover:text-gray-800'
-                      }`}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm text-left transition-colors ${
+                      activeTab === step.id
+                        ? 'bg-blue-50 text-blue-700 font-semibold border-r-2 border-blue-600'
+                        : 'text-gray-600 hover:bg-gray-100 hover:text-gray-800'
+                    }`}
                   >
                     <span
-                      className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${activeTab === step.id
-                        ? 'bg-blue-600 text-white'
-                        : tabCounts[step.id] > 0
-                          ? 'bg-green-500 text-white'
-                          : 'bg-gray-200 text-gray-600'
-                        }`}
+                      className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
+                        activeTab === step.id
+                          ? 'bg-blue-600 text-white'
+                          : tabCounts[step.id] > 0
+                            ? 'bg-green-500 text-white'
+                            : 'bg-gray-200 text-gray-600'
+                      }`}
                     >
                       {tabCounts[step.id] > 0 ? '✓' : step.step}
                     </span>
