@@ -1,24 +1,10 @@
 import { useEffect, useState } from 'react';
-import AiBrandIcon from './AiBrandIcon';
-import SandboxTestsPanel from './SandboxTestsPanel';
-import EmailTemplateManager from './EmailTemplateManager';
 import ItemHistory from './ItemHistory';
-import WorkflowsList from './WorkflowsList';
-import WorkflowDefinitionEditor from './WorkflowDefinitionEditor';
-import OperationGroupsManager from './OperationGroupsManager';
 import ConfirmationDialog from './ConfirmationDialog';
-import OnboardingResourceProgress from './OnboardingResourceProgress';
-import SandboxDataBrowser from './SandboxDataBrowser';
-import SandboxRequestConsole from './SandboxRequestConsole';
-import SandboxSeedManager from './SandboxSeedManager';
-import SandboxTestCaseManager from './SandboxTestCaseManager';
 import {
-  ConfiguredAsset,
   getOnboardingSession,
   listOnboardingSessions,
 } from '../../services/configuredAssetsService';
-import DraftAssetDetail from './DraftAssetDetail';
-import DataSourcePanel from './DataSourcePanel';
 import {
   changeSetAction,
   ChangeSetError,
@@ -30,42 +16,22 @@ import {
   ServiceChangeSet,
   validateServiceChangeSet,
 } from '../../services/serviceChangeSetService';
+import ChangeSetStageProgress from '../service-builder/ChangeSetStageProgress';
+import ChangeSetOverview from '../service-builder/ChangeSetOverview';
+import ChangeSetReviewActions from '../service-builder/ChangeSetReviewActions';
+import ChangeRequestForm from '../service-builder/ChangeRequestForm';
+import ChangeSetAutomation from '../service-builder/ChangeSetAutomation';
+import ChangeSetSandboxData from '../service-builder/ChangeSetSandboxData';
+import ChangeSetSandboxTests from '../service-builder/ChangeSetSandboxTests';
+import ChangeSetList from '../service-builder/ChangeSetList';
+import ChangeSetResources from '../service-builder/ChangeSetResources';
+import {
+  humanizeResourceName,
+  storageBindingResource,
+} from '../service-builder/changeSetModel';
 
 const onboardingSessionId = (title: string) =>
   title.match(/^Onboarding session\s+([0-9a-f-]{36})$/i)?.[1];
-
-const humanizeResourceName = (name: string) =>
-  name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
-
-const storageBindingResource = (
-  item: NonNullable<ServiceChangeSet['items']>[number],
-) =>
-  item.type === 'STORAGE_BINDING' && item.action !== 'DELETE'
-    ? item.key.match(/^(?:tenant:[^:]+|platform):([A-Za-z][A-Za-z0-9]*)$/)?.[1]
-    : undefined;
-
-const stageDefinitions = [
-  { stage: 1, name: 'Model' },
-  { stage: 2, name: 'APIs' },
-  { stage: 3, name: 'Data sources' },
-  { stage: 4, name: 'Business logic' },
-  { stage: 5, name: 'Events' },
-  { stage: 6, name: 'Test data' },
-  { stage: 7, name: 'Test' },
-  { stage: 8, name: 'Review & promote' },
-];
-
-const stageStatusLabel = (status?: string) => {
-  if (!status) return 'Progress unavailable';
-  return (
-    {
-      DONE: 'Complete',
-      IN_PROGRESS: 'In progress',
-      NOT_STARTED: 'Not started',
-      SKIPPED: 'Skipped',
-    }[status] || humanizeResourceName(status.toLowerCase())
-  );
-};
 
 const changeSetStatusLabel = (status: string) =>
   status
@@ -220,12 +186,14 @@ export default function ServiceChangeSetWorkspace({
   onBack,
   backLabel = 'Back to Service Assets',
   onOpenSession,
+  onSelect,
 }: {
   initialId?: string;
   initialSection?: 'overview' | 'test-data' | 'tests' | 'review';
   onBack: () => void;
   backLabel?: string;
   onOpenSession?: (id: string) => void;
+  onSelect?: (id: string) => void;
 }) {
   const [selectedId, setSelectedId] = useState(initialId || '');
   const [sets, setSets] = useState<ServiceChangeSet[]>([]);
@@ -515,76 +483,14 @@ export default function ServiceChangeSetWorkspace({
     }
   };
 
-  const stageProgress = (stageNumber: number) => {
-    const stage = current?.stages?.find((entry) => entry.stage === stageNumber);
-    const name = stageDefinitions.find(
-      (entry) => entry.stage === stageNumber,
-    )?.name;
-    const editable =
-      current?.status === 'DRAFT' && current.permissions?.canEdit;
-    return (
-      <section
-        aria-label={`${name} onboarding set progress`}
-        className="border-l-4 border-slate-200 bg-slate-50 p-3 text-sm"
-      >
-        <h3 className="font-semibold">{name} · entire onboarding set</h3>
-        <p>{stageStatusLabel(stage?.status)}</p>
-        {stage?.summary && <p className="mt-1 break-words">{stage.summary}</p>}
-        {stage?.blockers
-          ?.filter(
-            (blocker) =>
-              !stage.summary?.includes(
-                blocker.replace(/^failing tests:\s*/i, ''),
-              ),
-          )
-          .map((blocker) => (
-            <p key={blocker} className="mt-1 break-words text-amber-800">
-              {stageNumber === 6 &&
-              /^load test data \(seed_sandbox or \$seed\), or skip the stage$/i.test(
-                blocker.trim(),
-              )
-                ? 'Load test data for this onboarding set, or skip this stage.'
-                : blocker}
-            </p>
-          ))}
-        {stage && editable && stageNumber >= 4 && stageNumber <= 7 && (
-          <div className="mt-2 flex flex-wrap gap-3">
-            {stage.status === 'DONE' || stage.status === 'SKIPPED' ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void markStage(stageNumber, 'IN_PROGRESS')}
-                className="text-cyan-800 underline disabled:opacity-50"
-              >
-                Reopen {name?.toLowerCase()} for onboarding set
-              </button>
-            ) : (
-              <>
-                {stageNumber <= 5 && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void markStage(stageNumber, 'DONE')}
-                    className="text-cyan-800 underline disabled:opacity-50"
-                  >
-                    Mark {name?.toLowerCase()} complete for onboarding set
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void markStage(stageNumber, 'SKIPPED')}
-                  className="text-cyan-800 underline disabled:opacity-50"
-                >
-                  Skip {name?.toLowerCase()} for onboarding set
-                </button>
-              </>
-            )}
-          </div>
-        )}
-      </section>
-    );
-  };
+  const stageProgress = (stageNumber: number) => (
+    <ChangeSetStageProgress
+      current={current}
+      stageNumber={stageNumber}
+      busy={busy}
+      onMarkStage={markStage}
+    />
+  );
 
   const act = async (
     action: 'promote' | 'submit' | 'approve' | 'reject' | 'retract' | 'discard',
@@ -836,141 +742,46 @@ export default function ServiceChangeSetWorkspace({
         </p>
       )}
       {!selectedId && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Onboarding set lists"
-            className="flex max-w-full gap-4 border-b border-slate-200"
-            onKeyDown={(event) => {
-              if (
-                !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
-              )
-                return;
-              event.preventDefault();
-              const tabs =
-                event.currentTarget.querySelectorAll<HTMLButtonElement>(
-                  '[role="tab"]',
-                );
-              const nextTab =
-                tabs[
-                  event.key === 'Home'
-                    ? 0
-                    : event.key === 'End'
-                      ? 1
-                      : reviewQueue
-                        ? 0
-                        : 1
-                ];
-              nextTab?.focus();
-              nextTab?.click();
-            }}
-          >
-            <button
-              type="button"
-              role="tab"
-              id="onboarding-sets-tab"
-              aria-controls="onboarding-sets-panel"
-              aria-selected={!reviewQueue}
-              tabIndex={!reviewQueue ? 0 : -1}
-              onClick={() => {
-                setError('');
-                setReviewQueue(false);
-              }}
-              className={`border-b-2 px-1 py-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-700 ${!reviewQueue ? 'border-cyan-600 text-cyan-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
-            >
-              Onboarding Sets
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id="pending-review-tab"
-              aria-controls="onboarding-sets-panel"
-              aria-selected={reviewQueue}
-              tabIndex={reviewQueue ? 0 : -1}
-              onClick={() => {
-                setError('');
-                setReviewQueue(true);
-              }}
-              className={`border-b-2 px-1 py-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-700 ${reviewQueue ? 'border-cyan-600 text-cyan-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
-            >
-              Pending review
-            </button>
-          </div>
-        </div>
-      )}
-      {!selectedId && !busy && (
-        <div
-          role="tabpanel"
-          id="onboarding-sets-panel"
-          aria-labelledby={
-            reviewQueue ? 'pending-review-tab' : 'onboarding-sets-tab'
-          }
-          className="divide-y divide-slate-200 border-y border-slate-200"
-        >
-          {sets.length ? (
-            sets.map((item) => (
-              <div
-                key={item.serviceChangeSetId}
-                className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 px-2 py-3 hover:bg-slate-50"
-              >
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(item.serviceChangeSetId)}
-                  className="min-w-0 flex-1 text-left font-medium"
-                >
-                  {changeSetTitle(item.title, sessionNames, item.items)}
-                  <span className="mt-1 block text-xs font-normal text-slate-600">
-                    Updated {formatTimestamp(item.updatedAt || item.createdAt)}
-                    {' · '}Updated by{' '}
-                    {item.updatedBy || item.lastUpdatedBy || 'Not recorded'}
-                    {' · '}Created by {item.createdBy || 'Not recorded'}
-                  </span>
-                  {(item.itemCount ?? item.items?.length ?? 0) > 0 && (
-                    <span className="mt-1 block text-xs font-normal text-slate-700">
-                      {(() => {
-                        const entries =
-                          item.items ?? listItems[item.serviceChangeSetId];
-                        if (entries === null) return 'Changes unavailable';
-                        if (!entries) return 'Loading changes...';
-                        if (!entries.length)
-                          return 'Change details unavailable';
-                        return (
-                          entries
-                            .slice(0, 3)
-                            .map(
-                              (entry) =>
-                                `${changeActionLabel(entry)}: ${storageBindingResource(entry) ? humanizeResourceName(storageBindingResource(entry)!) : changeItemName(entry)}`,
-                            )
-                            .join(' · ') +
-                          (entries.length > 3
-                            ? ` · +${entries.length - 3} more`
-                            : '')
-                        );
-                      })()}
-                    </span>
-                  )}
-                </button>
-                <span className="shrink-0 text-sm text-slate-600">
-                  {changeSetStatusLabel(item.status)} · {item.itemCount ?? 0}{' '}
-                  {item.itemCount === 1 ? 'item' : 'items'}
-                </span>
-                {item.permissions?.canDiscard && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-label={`Delete ${changeSetTitle(item.title, sessionNames, item.items)}`}
-                    onClick={() => void openDiscard(item)}
-                    className="rounded border border-rose-700 px-3 py-1 text-sm text-rose-800 disabled:opacity-50"
-                  >
-                    Delete
-                  </button>
-                )}
-              </div>
-            ))
-          ) : (
-            <p className="py-5 text-sm text-slate-500">No onboarding sets.</p>
-          )}
-        </div>
+        <ChangeSetList
+          busy={busy}
+          reviewQueue={reviewQueue}
+          rows={sets.map((item) => {
+            const entries = item.items ?? listItems[item.serviceChangeSetId];
+            const summary =
+              entries === null
+                ? 'Changes unavailable'
+                : !entries
+                  ? 'Loading changes...'
+                  : !entries.length
+                    ? 'Change details unavailable'
+                    : entries
+                        .slice(0, 3)
+                        .map(
+                          (entry) =>
+                            `${changeActionLabel(entry)}: ${storageBindingResource(entry) ? humanizeResourceName(storageBindingResource(entry)!) : changeItemName(entry)}`,
+                        )
+                        .join(' · ') +
+                      (entries.length > 3
+                        ? ` · +${entries.length - 3} more`
+                        : '');
+            return {
+              set: item,
+              title: changeSetTitle(item.title, sessionNames, item.items),
+              updated: formatTimestamp(item.updatedAt || item.createdAt),
+              status: changeSetStatusLabel(item.status),
+              summary,
+            };
+          })}
+          onQueue={(queue) => {
+            setError('');
+            setReviewQueue(queue === 'pending-review');
+          }}
+          onSelect={(id) => {
+            setSelectedId(id);
+            onSelect?.(id);
+          }}
+          onDiscard={(item) => void openDiscard(item)}
+        />
       )}
       {discardTarget && (
         <ConfirmationDialog
@@ -1073,158 +884,13 @@ export default function ServiceChangeSetWorkspace({
             ))}
           </nav>
           {detailSection === 'overview' && (
-            <section aria-label="Onboarding set overview" className="space-y-3">
-              <section
-                aria-label="AI-assisted setup"
-                className="space-y-2 border-b border-slate-200 pb-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-semibold">AI-assisted setup</h3>
-                  {current.sessionId && linkedSession && onOpenSession && (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-2 rounded border border-cyan-700 px-2 py-1 text-sm font-medium text-cyan-800 hover:bg-cyan-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
-                      onClick={() => onOpenSession(current.sessionId!)}
-                    >
-                      <AiBrandIcon />
-                      <span>View/Resume Onboarding Setup</span>
-                    </button>
-                  )}
-                </div>
-                {!current.sessionId ? (
-                  <p className="text-sm text-slate-600">No linked AI setup.</p>
-                ) : sessionLoadError ? (
-                  <p className="text-sm text-amber-800">
-                    Linked setup unavailable or associated with another
-                    onboarding set.
-                  </p>
-                ) : !linkedSession ? (
-                  <p className="text-sm text-slate-600">
-                    Loading linked setup...
-                  </p>
-                ) : (
-                  <div className="grid gap-2 text-sm sm:grid-cols-3">
-                    {[1, 2, 3].map((number) => {
-                      const stage = linkedSession.stages?.find(
-                        (item) => item.stage === number,
-                      );
-                      const phaseStatus =
-                        linkedSession.phaseStatus?.[String(number)];
-                      const phaseComplete =
-                        typeof phaseStatus === 'string' &&
-                        /^(complete|completed|done)$/i.test(phaseStatus.trim());
-                      const showPhaseCompletion =
-                        phaseComplete && stage?.status !== 'DONE';
-                      return (
-                        <div key={number}>
-                          <span className="font-medium">
-                            {stageDefinitions[number - 1].name}
-                          </span>
-                          <p className="text-slate-600">
-                            {showPhaseCompletion
-                              ? `AI phase: Complete${stage?.status ? ` · recorded stage: ${stageStatusLabel(stage.status)}` : ''}`
-                              : stageStatusLabel(stage?.status)}
-                            {stage?.summary ? ` · ${stage.summary}` : ''}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-              <OnboardingResourceProgress
-                changeSetId={current.serviceChangeSetId}
-                items={current.items || []}
-                sessionStages={linkedSession?.stages}
-              />
-              <section aria-label="Resources in this onboarding set">
-                <h3 className="font-semibold">Resources</h3>
-                <ul className="divide-y divide-slate-200 border-y border-slate-200">
-                  {current.items
-                    ?.filter((item) => item.type === 'RESOURCE_CONFIG')
-                    .map((item) => (
-                      <li
-                        key={item.key}
-                        className="flex flex-wrap justify-between gap-2 py-2 text-sm"
-                      >
-                        <span className="font-medium">
-                          {humanizeResourceName(item.key)}
-                        </span>
-                        <span className="text-slate-600">
-                          Custom FHIR resource
-                        </span>
-                      </li>
-                    ))}
-                  {current.items
-                    ?.map(storageBindingResource)
-                    .filter(
-                      (resource): resource is string =>
-                        !!resource &&
-                        !current.items?.some(
-                          (item) =>
-                            item.type === 'RESOURCE_CONFIG' &&
-                            item.key === resource,
-                        ),
-                    )
-                    .filter(
-                      (resource, index, resources) =>
-                        resources.indexOf(resource) === index,
-                    )
-                    .map((resource) => (
-                      <li
-                        key={resource}
-                        className="flex flex-wrap justify-between gap-2 py-2 text-sm"
-                      >
-                        <span className="font-medium">
-                          {humanizeResourceName(resource)}
-                        </span>
-                        <span className="text-slate-600">
-                          Existing resource · Data source change
-                        </span>
-                      </li>
-                    ))}
-                  {!current.items?.some(
-                    (item) =>
-                      item.type === 'RESOURCE_CONFIG' ||
-                      !!storageBindingResource(item),
-                  ) && (
-                    <li className="py-2 text-sm text-slate-600">
-                      No custom resources in this onboarding set.
-                    </li>
-                  )}
-                </ul>
-              </section>
-              <div>
-                <h3 className="font-semibold">Promotion impact</h3>
-                <p className="text-sm text-slate-600">
-                  These summaries describe changes that would take effect in the
-                  live catalog if this onboarding set is promoted.
-                </p>
-              </div>
-              {!current.impact &&
-                !current.storageImpact &&
-                !current.mappingImpact &&
-                !current.ddlImpact && (
-                  <p className="text-sm text-slate-600">
-                    No promotion impact summary is available yet.
-                  </p>
-                )}
-              {[
-                ['Configuration impact', current.impact],
-                ['Storage impact', current.storageImpact],
-                ['Mapping impact', current.mappingImpact],
-                ['Table impact', current.ddlImpact],
-              ].map(([label, content]) =>
-                content ? (
-                  <details key={String(label)}>
-                    <summary className="font-medium">{String(label)}</summary>
-                    <pre className="overflow-auto whitespace-pre-wrap break-words bg-slate-50 p-3 text-xs">
-                      {linkedJson(content)}
-                    </pre>
-                  </details>
-                ) : null,
-              )}
-            </section>
+            <ChangeSetOverview
+              current={current}
+              linkedSession={linkedSession}
+              sessionLoadError={sessionLoadError}
+              onOpenSession={onOpenSession}
+              renderImpact={linkedJson}
+            />
           )}
           {detailSection === 'review' && (
             <section
@@ -1269,147 +935,42 @@ export default function ServiceChangeSetWorkspace({
                   )}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void runValidation()}
-                  className="rounded border border-slate-300 px-3 py-2 text-sm"
-                >
-                  Check readiness
-                </button>
-                {(
-                  [
-                    'promote',
-                    'submit',
-                    'approve',
-                    'reject',
-                    'retract',
-                    'discard',
-                  ] as const
-                )
-                  .filter(
-                    (action) =>
-                      current.permissions?.[
-                        `can${action[0].toUpperCase()}${action.slice(1)}` as keyof ServiceChangeSet['permissions']
-                      ],
-                  )
-                  .map((action) => (
-                    <button
-                      key={action}
-                      type="button"
-                      disabled={
-                        busy ||
-                        !etag ||
-                        (['promote', 'submit', 'approve'].includes(action) &&
-                          Boolean(
-                            current.stages?.find((stage) => stage.stage === 8)
-                              ?.blockers?.length,
-                          ))
-                      }
-                      onClick={() => {
-                        if (action === 'reject') setShowChangeRequest(true);
-                        else if (action === 'retract') setConfirmRetract(true);
-                        else void act(action);
-                      }}
-                      className={`rounded border px-3 py-2 text-sm disabled:opacity-50 ${action === 'discard' ? 'ml-auto border-rose-700 text-rose-800' : 'border-cyan-700 text-cyan-900'}`}
-                    >
-                      {action === 'submit'
-                        ? 'Submit for review'
-                        : action === 'reject'
-                          ? 'Request changes'
-                          : action === 'retract'
-                            ? 'Retract submission'
-                            : action === 'discard'
-                              ? 'Discard onboarding set'
-                              : action === 'promote'
-                                ? 'Promote to live'
-                                : action[0].toUpperCase() + action.slice(1)}
-                    </button>
-                  ))}
-              </div>
+              <ChangeSetReviewActions
+                current={current}
+                busy={busy}
+                etag={etag}
+                onValidate={runValidation}
+                onAction={(action) => {
+                  if (action === 'reject') setShowChangeRequest(true);
+                  else if (action === 'retract') setConfirmRetract(true);
+                  else void act(action);
+                }}
+              />
               {showChangeRequest && current.permissions?.canReject && (
-                <form
-                  aria-label="Request changes"
-                  className="space-y-3 border border-slate-300 p-4"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void act('reject');
+                <ChangeRequestForm
+                  note={reviewNote}
+                  element={elementRef}
+                  selectedItems={reviewItems}
+                  items={(current.items || []).map((item) => ({
+                    reference: `${item.type}:${item.key}`,
+                    label: `${changeActionLabel(item)} · ${changeItemName(item)}`,
+                  }))}
+                  busy={busy}
+                  canSend={!busy && !!etag && !!reviewNote.trim()}
+                  onEdit={(intent) => {
+                    if (intent.field === 'note') setReviewNote(intent.value);
+                    else if (intent.field === 'element')
+                      setElementRef(intent.value);
+                    else if (intent.field === 'item')
+                      setReviewItems((items) =>
+                        intent.selected
+                          ? [...items, intent.reference]
+                          : items.filter((value) => value !== intent.reference),
+                      );
                   }}
-                >
-                  <p className="text-sm">
-                    The onboarding set will return to Draft for the author to
-                    update and resubmit.
-                  </p>
-                  <label className="block text-sm font-medium">
-                    Requested changes
-                    <textarea
-                      required
-                      value={reviewNote}
-                      onChange={(event) => setReviewNote(event.target.value)}
-                      className="mt-1 block w-full rounded border border-slate-300 p-2"
-                      rows={4}
-                    />
-                  </label>
-                  {!!current.items?.length && (
-                    <fieldset className="space-y-1 text-sm">
-                      <legend className="font-medium">
-                        Related items (optional)
-                      </legend>
-                      {current.items.map((item) => {
-                        const reference = `${item.type}:${item.key}`;
-                        return (
-                          <label
-                            key={reference}
-                            className="flex items-start gap-2"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={reviewItems.includes(reference)}
-                              onChange={(event) =>
-                                setReviewItems((items) =>
-                                  event.target.checked
-                                    ? [...items, reference]
-                                    : items.filter(
-                                        (value) => value !== reference,
-                                      ),
-                                )
-                              }
-                            />
-                            <span>
-                              {changeActionLabel(item)} · {changeItemName(item)}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </fieldset>
-                  )}
-                  <label className="block text-sm font-medium">
-                    Element reference (optional)
-                    <input
-                      value={elementRef}
-                      onChange={(event) => setElementRef(event.target.value)}
-                      className="mt-1 block w-full rounded border border-slate-300 p-2"
-                    />
-                  </label>
-                  <div className="flex gap-2">
-                    <button
-                      type="submit"
-                      disabled={busy || !etag || !reviewNote.trim()}
-                      className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-900 disabled:opacity-50"
-                    >
-                      Send request
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setShowChangeRequest(false)}
-                      className="rounded border border-slate-300 px-3 py-2 text-sm"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
+                  onSend={() => void act('reject')}
+                  onCancel={() => setShowChangeRequest(false)}
+                />
               )}
               {current.stages?.find((stage) => stage.stage === 8)?.blockers
                 ?.length ? (
@@ -1595,408 +1156,157 @@ export default function ServiceChangeSetWorkspace({
             </section>
           )}
           {detailSection === 'resources' && (
-            <section
-              aria-label="Resources and configuration"
-              className="space-y-3"
-            >
-              {storageResourceType ? (
-                <section
-                  aria-label={`${storageResourceType} data source`}
-                  className="space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-semibold">
-                      {storageResourceType} · Data source change
-                    </h3>
-                    <button
-                      type="button"
-                      className="text-cyan-800 underline"
-                      onClick={() => setStorageResourceType(null)}
-                    >
-                      Back to affected resources
-                    </button>
-                  </div>
-                  <DataSourcePanel
-                    resourceType={storageResourceType}
-                    changeSetId={current.serviceChangeSetId}
-                    readOnly={
-                      current.status !== 'DRAFT' ||
-                      current.permissions?.canEdit !== true
-                    }
-                  />
-                </section>
-              ) : draftResourceType ? (
-                <DraftAssetDetail
-                  asset={
-                    {
-                      resourceType: draftResourceType,
-                      status: 'DRAFT',
-                      serviceChangeSetId: current.serviceChangeSetId,
-                      authoringSource: 'portal',
-                      enabled: true,
-                      fhirVersions: ['R5'],
-                      businessRuleCount: 0,
-                      workflowName: null,
-                    } satisfies ConfiguredAsset
-                  }
-                  changeSetId={current.serviceChangeSetId}
-                  readOnly={
-                    current.status !== 'DRAFT' ||
-                    current.permissions?.canEdit !== true
-                  }
-                  onBack={() => setDraftResourceType(null)}
-                  onOpenChangeSet={() => setDetailSection('review')}
-                  onOpenWorkflows={() => setDetailSection('automation')}
-                  businessLogicProgress={stageProgress(4)}
-                  eventsProgress={stageProgress(5)}
-                  onConfigurationChanged={() => setReload((value) => value + 1)}
-                />
-              ) : (
-                <>
-                  <h3 className="font-semibold">
-                    Resources in this onboarding set
-                  </h3>
-                  <p className="text-sm text-slate-600">
-                    Select a resource to review its definition, APIs, search
-                    parameters, rules, workflow, events, and data source.
-                  </p>
-                  <div className="divide-y divide-slate-200 border-y border-slate-200">
-                    {current.items
-                      ?.filter((item) => item.type === 'RESOURCE_CONFIG')
-                      .map((item) => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => setDraftResourceType(item.key)}
-                          className="flex w-full flex-wrap items-center justify-between gap-2 py-3 text-left text-sm hover:bg-slate-50"
-                        >
-                          <span className="font-semibold text-cyan-900">
-                            {humanizeResourceName(item.key)}
-                          </span>
-                          <span className="text-slate-600">
-                            View resource configuration
-                          </span>
-                        </button>
-                      ))}
-                    {current.items
-                      ?.map(storageBindingResource)
-                      .filter(
-                        (resource): resource is string =>
-                          !!resource &&
-                          !current.items?.some(
-                            (item) =>
-                              item.type === 'RESOURCE_CONFIG' &&
-                              item.key === resource,
-                          ),
-                      )
-                      .filter(
-                        (resource, index, resources) =>
-                          resources.indexOf(resource) === index,
-                      )
-                      .map((resource) => (
-                        <button
-                          key={resource}
-                          type="button"
-                          onClick={() => setStorageResourceType(resource)}
-                          className="flex w-full flex-wrap items-center justify-between gap-2 py-3 text-left text-sm hover:bg-slate-50"
-                        >
-                          <span className="font-semibold text-cyan-900">
-                            {humanizeResourceName(resource)}
-                          </span>
-                          <span className="text-slate-600">
-                            Existing resource · Data source change
-                          </span>
-                        </button>
-                      ))}
-                    {!current.items?.some(
-                      (item) =>
-                        item.type === 'RESOURCE_CONFIG' ||
-                        !!storageBindingResource(item),
-                    ) && (
-                      <p className="py-4 text-sm text-slate-600">
-                        No resource configurations in this onboarding set.
-                      </p>
-                    )}
-                  </div>
-                </>
-              )}
-            </section>
+            <ChangeSetResources
+              current={current}
+              draftResourceType={draftResourceType}
+              storageResourceType={storageResourceType}
+              onSelectDraft={setDraftResourceType}
+              onSelectStorage={setStorageResourceType}
+              onReview={() => setDetailSection('review')}
+              onAutomation={() => setDetailSection('automation')}
+              businessLogicProgress={stageProgress(4)}
+              eventsProgress={stageProgress(5)}
+              onChanged={() => setReload((value) => value + 1)}
+            />
           )}
           {detailSection === 'test-data' && (
-            <section aria-label="Sandbox test data" className="space-y-5">
-              {stageProgress(6)}
-              {current.status === 'DRAFT' &&
+            <ChangeSetSandboxData
+              changeSetId={current.serviceChangeSetId}
+              revision={sandboxRevision}
+              progress={stageProgress(6)}
+              canEdit={Boolean(current.permissions?.canEdit)}
+              canOpenSetup={Boolean(
+                current.status === 'DRAFT' &&
                 current.permissions?.canEdit &&
                 current.sessionId &&
                 linkedSession &&
-                onOpenSession && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenSession(current.sessionId!)}
-                    className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-900"
-                  >
-                    Open AI setup
-                  </button>
-                )}
-              <div className="border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  aria-expanded={showSandboxData}
-                  onClick={() => setShowSandboxData((visible) => !visible)}
-                  className="text-sm font-semibold text-cyan-800 underline"
-                >
-                  {showSandboxData ? 'Hide sandbox data' : 'Sandbox data'}
-                </button>
-                {showSandboxData && (
-                  <div className="mt-3">
-                    <SandboxDataBrowser
-                      key={`${current.serviceChangeSetId}:${sandboxRevision}`}
-                      changeSetId={current.serviceChangeSetId}
-                    />
-                  </div>
-                )}
-              </div>
-              <div className="border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  aria-expanded={showConsole}
-                  onClick={() => setShowConsole((visible) => !visible)}
-                  className="text-sm font-semibold text-cyan-800 underline"
-                >
-                  {showConsole ? 'Hide request console' : 'Request console'}
-                </button>
-                {showConsole && (
-                  <SandboxRequestConsole
-                    changeSetId={current.serviceChangeSetId}
-                    canEdit={Boolean(current.permissions?.canEdit)}
-                    onChanged={() => {
-                      setSandboxRevision((value) => value + 1);
-                      setEtag(null);
-                      void getServiceChangeSet(current.serviceChangeSetId)
-                        .then((result) => {
-                          setCurrent(result.data);
-                          setEtag(result.etag);
-                        })
-                        .catch((failure: unknown) =>
-                          setError(
-                            failure instanceof Error
-                              ? failure.message
-                              : 'Unable to refresh the onboarding set.',
-                          ),
-                        );
-                    }}
-                  />
-                )}
-              </div>
-              <div className="border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  aria-expanded={showSeeds}
-                  onClick={() => setShowSeeds((visible) => !visible)}
-                  className="text-sm font-semibold text-cyan-800 underline"
-                >
-                  {showSeeds ? 'Hide seed management' : 'Manage seeds'}
-                </button>
-                {showSeeds && (
-                  <div className="mt-3">
-                    <SandboxSeedManager
-                      changeSetId={current.serviceChangeSetId}
-                      canEdit={Boolean(current.permissions?.canEdit)}
-                      onChanged={() => {
-                        setSandboxRevision((value) => value + 1);
-                        setEtag(null);
-                        void getServiceChangeSet(current.serviceChangeSetId)
-                          .then((result) => {
-                            setCurrent(result.data);
-                            setEtag(result.etag);
-                          })
-                          .catch((failure: unknown) =>
-                            setError(
-                              failure instanceof Error
-                                ? failure.message
-                                : 'Unable to refresh the onboarding set.',
-                            ),
-                          );
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
-            </section>
+                onOpenSession,
+              )}
+              dataOpen={showSandboxData}
+              consoleOpen={showConsole}
+              seedsOpen={showSeeds}
+              onToggle={(section) => {
+                if (section === 'data')
+                  setShowSandboxData((visible) => !visible);
+                else if (section === 'console')
+                  setShowConsole((visible) => !visible);
+                else setShowSeeds((visible) => !visible);
+              }}
+              onOpenSetup={() => {
+                if (current.sessionId && onOpenSession)
+                  onOpenSession(current.sessionId);
+              }}
+              onChanged={() => {
+                setSandboxRevision((value) => value + 1);
+                setEtag(null);
+                void getServiceChangeSet(current.serviceChangeSetId)
+                  .then((result) => {
+                    setCurrent(result.data);
+                    setEtag(result.etag);
+                  })
+                  .catch((failure: unknown) =>
+                    setError(
+                      failure instanceof Error
+                        ? failure.message
+                        : 'Unable to refresh the onboarding set.',
+                    ),
+                  );
+              }}
+            />
           )}
           {detailSection === 'tests' && (
-            <section aria-label="Sandbox tests" className="space-y-5">
-              {stageProgress(7)}
-              <div className="flex justify-end border-b border-slate-200 pb-3">
-                <button
-                  type="button"
-                  aria-expanded={showTestManager}
-                  onClick={() => setShowTestManager((visible) => !visible)}
-                  className="text-sm font-semibold text-cyan-800 underline"
-                >
-                  {showTestManager
-                    ? 'Hide test maintenance'
-                    : 'Manage test cases'}
-                </button>
-              </div>
-              {showTestManager && (
-                <SandboxTestCaseManager
-                  changeSetId={current.serviceChangeSetId}
-                  canEdit={Boolean(current.permissions?.canEdit)}
-                  onChanged={() => {
-                    setSandboxRevision((value) => value + 1);
-                    setEtag(null);
-                    void getServiceChangeSet(current.serviceChangeSetId)
-                      .then((result) => {
-                        setCurrent(result.data);
-                        setEtag(result.etag);
-                      })
-                      .catch((failure: unknown) =>
-                        setError(
-                          failure instanceof Error
-                            ? failure.message
-                            : 'Unable to refresh the onboarding set.',
-                        ),
-                      );
-                  }}
-                />
-              )}
-              <SandboxTestsPanel
-                key={`${current.serviceChangeSetId}:${sandboxRevision}`}
-                changeSetId={current.serviceChangeSetId}
-                canEdit={Boolean(current.permissions?.canEdit)}
-                onChanged={() => {
-                  setEtag(null);
-                  void getServiceChangeSet(current.serviceChangeSetId)
-                    .then((result) => {
-                      setCurrent(result.data);
-                      setEtag(result.etag);
-                    })
-                    .catch((failure: unknown) =>
-                      setError(
-                        failure instanceof Error
-                          ? failure.message
-                          : 'Unable to refresh the onboarding set.',
-                      ),
-                    );
-                }}
-              />
-            </section>
+            <ChangeSetSandboxTests
+              changeSetId={current.serviceChangeSetId}
+              revision={sandboxRevision}
+              progress={stageProgress(7)}
+              canEdit={Boolean(current.permissions?.canEdit)}
+              maintenanceOpen={showTestManager}
+              onToggleMaintenance={() =>
+                setShowTestManager((visible) => !visible)
+              }
+              onCasesChanged={() => {
+                setSandboxRevision((value) => value + 1);
+                setEtag(null);
+                void getServiceChangeSet(current.serviceChangeSetId)
+                  .then((result) => {
+                    setCurrent(result.data);
+                    setEtag(result.etag);
+                  })
+                  .catch((failure: unknown) =>
+                    setError(
+                      failure instanceof Error
+                        ? failure.message
+                        : 'Unable to refresh the onboarding set.',
+                    ),
+                  );
+              }}
+              onResultsChanged={() => {
+                setEtag(null);
+                void getServiceChangeSet(current.serviceChangeSetId)
+                  .then((result) => {
+                    setCurrent(result.data);
+                    setEtag(result.etag);
+                  })
+                  .catch((failure: unknown) =>
+                    setError(
+                      failure instanceof Error
+                        ? failure.message
+                        : 'Unable to refresh the onboarding set.',
+                    ),
+                  );
+              }}
+            />
           )}
           {detailSection === 'automation' && (
-            <section aria-label="Workflows and templates" className="space-y-5">
-              {stageProgress(4)}
-              <div className="border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  aria-expanded={showOperationGroups}
-                  onClick={() => setShowOperationGroups((visible) => !visible)}
-                  className="text-sm font-semibold text-cyan-800 underline"
-                >
-                  {showOperationGroups
-                    ? 'Hide operation groups'
-                    : 'Operation groups'}
-                </button>
-                {showOperationGroups && (
-                  <div className="mt-3">
-                    <OperationGroupsManager />
-                  </div>
-                )}
-              </div>
-              <div className="border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  aria-expanded={showTemplates}
-                  onClick={() => setShowTemplates((visible) => !visible)}
-                  className="text-sm font-semibold text-cyan-800 underline"
-                >
-                  {showTemplates ? 'Hide email templates' : 'Email templates'}
-                </button>
-                {showTemplates && (
-                  <EmailTemplateManager
-                    changeSetId={current.serviceChangeSetId}
-                    items={current.items || []}
-                    canEdit={Boolean(current.permissions?.canEdit)}
-                    allowPlatformOverride
-                    onChanged={() => {
-                      setEtag(null);
-                      void getServiceChangeSet(current.serviceChangeSetId)
-                        .then((result) => {
-                          setCurrent(result.data);
-                          setEtag(result.etag);
-                        })
-                        .catch((failure: unknown) =>
-                          setError(
-                            failure instanceof Error
-                              ? failure.message
-                              : 'Unable to refresh the onboarding set.',
-                          ),
-                        );
-                    }}
-                  />
-                )}
-              </div>
-              <div className="border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  aria-expanded={showWorkflows}
-                  onClick={() => {
-                    leaveWorkflow(() => {
-                      setShowWorkflows((visible) => !visible);
-                      setWorkflowId(null);
-                    });
-                  }}
-                  className="text-sm font-semibold text-cyan-800 underline"
-                >
-                  {showWorkflows ? 'Hide workflows' : 'Workflows'}
-                </button>
-                {showWorkflows && (
-                  <div className="mt-3">
-                    {workflowId ? (
-                      <WorkflowDefinitionEditor
-                        changeSetId={current.serviceChangeSetId}
-                        workflowId={workflowId}
-                        onDirtyChange={setWorkflowDirty}
-                        canEdit={
-                          current.status === 'DRAFT' &&
-                          Boolean(current.permissions?.canEdit) &&
-                          Boolean(
-                            current.items?.some(
-                              (item) =>
-                                item.type === 'WORKFLOW_DEFINITION' &&
-                                item.key === workflowId &&
-                                item.action === 'CREATE',
-                            ),
-                          )
-                        }
-                        onBack={() => setWorkflowId(null)}
-                        onChanged={() => {
-                          setEtag(null);
-                          void getServiceChangeSet(current.serviceChangeSetId)
-                            .then((result) => {
-                              setCurrent(result.data);
-                              setEtag(result.etag);
-                            })
-                            .catch((failure: unknown) =>
-                              setError(
-                                failure instanceof Error
-                                  ? failure.message
-                                  : 'Unable to refresh the onboarding set.',
-                              ),
-                            );
-                        }}
-                      />
-                    ) : (
-                      <WorkflowsList
-                        changeSetId={current.serviceChangeSetId}
-                        items={current.items || []}
-                        onOpenWorkflow={setWorkflowId}
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-            </section>
+            <ChangeSetAutomation
+              current={current}
+              progress={stageProgress(4)}
+              operationGroupsOpen={showOperationGroups}
+              templatesOpen={showTemplates}
+              workflowsOpen={showWorkflows}
+              workflowId={workflowId}
+              canEditWorkflow={
+                current.status === 'DRAFT' &&
+                Boolean(current.permissions?.canEdit) &&
+                Boolean(
+                  current.items?.some(
+                    (item) =>
+                      item.type === 'WORKFLOW_DEFINITION' &&
+                      item.key === workflowId &&
+                      item.action === 'CREATE',
+                  ),
+                )
+              }
+              onToggle={(section) => {
+                if (section === 'operation-groups')
+                  setShowOperationGroups((visible) => !visible);
+                else if (section === 'templates')
+                  setShowTemplates((visible) => !visible);
+                else
+                  leaveWorkflow(() => {
+                    setShowWorkflows((visible) => !visible);
+                    setWorkflowId(null);
+                  });
+              }}
+              onOpenWorkflow={(id) => setWorkflowId(id)}
+              onBackFromWorkflow={() => setWorkflowId(null)}
+              onWorkflowDirty={(dirty) => setWorkflowDirty(dirty)}
+              onChanged={() => {
+                setEtag(null);
+                void getServiceChangeSet(current.serviceChangeSetId)
+                  .then((result) => {
+                    setCurrent(result.data);
+                    setEtag(result.etag);
+                  })
+                  .catch((failure: unknown) =>
+                    setError(
+                      failure instanceof Error
+                        ? failure.message
+                        : 'Unable to refresh the onboarding set.',
+                    ),
+                  );
+              }}
+            />
           )}
         </>
       )}

@@ -29,13 +29,16 @@ import ServiceChangeSetWorkspace from './ServiceChangeSetWorkspace';
 import AiBrandIcon from './AiBrandIcon';
 import ExpandableIntro from './ExpandableIntro';
 import { getOidcUser, hasRealmRole } from '../../services/auth/oidc';
+import ConfiguredAssetsList from '../service-builder/ConfiguredAssetsList';
+import ServiceDetailSummary from '../service-builder/ServiceDetailSummary';
+import ConfiguredAssetsToolbar from '../service-builder/ConfiguredAssetsToolbar';
+import WorkflowAssignmentDialog from '../service-builder/WorkflowAssignmentDialog';
+import AssignedWorkflowSummary from '../service-builder/AssignedWorkflowSummary';
 
 const messageFor = (error: unknown) =>
   error instanceof Error ? error.message : 'Unable to load configured assets.';
 const controlClass =
   'rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100';
-const sourceLabel = (source: string) =>
-  source === 'platform' ? 'Platform' : source === 'portal' ? 'Portal' : source;
 const defaultSkill = 'fhir4java-model-resource-entity';
 
 const workflowPrerequisites = (value: unknown): WorkflowPrerequisite[] => {
@@ -812,54 +815,24 @@ export default function ConfiguredAssetsCatalog({
               View the Encounter service asset example
             </button>
           </ExpandableIntro>
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="flex min-w-0 items-center gap-3 sm:flex-1">
-              <input
-                aria-label="Filter configured assets"
-                placeholder="Filter by resource, source, or workflow..."
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2.5 text-sm"
-              />
-              <span className="shrink-0 text-xs text-slate-500">
-                {draftResourcesOnly
-                  ? `${visible.length} draft resources`
-                  : `${assets.length} service assets`}
-              </span>
-            </div>
-            {canManage && (
-              <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setView('sessions')}
-                  className="rounded border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                >
-                  View Existing Setups
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewSetupName('');
-                    setShowNewSetupName(true);
-                  }}
-                  className="rounded bg-cyan-800 px-3 py-2 text-sm font-semibold text-white"
-                >
-                  Start New Setup
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChangeSetId(undefined);
-                    setDraftResourcesOnly(false);
-                    setView('changesets');
-                  }}
-                  className="rounded border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                >
-                  Manage Onboarding Sets
-                </button>
-              </div>
-            )}
-          </div>
+          <ConfiguredAssetsToolbar
+            filter={filter}
+            count={draftResourcesOnly ? visible.length : assets.length}
+            draftResourcesOnly={draftResourcesOnly}
+            canManage={canManage}
+            onFilter={(query) => setFilter(query)}
+            onCommand={(command) => {
+              if (command === 'sessions') setView('sessions');
+              else if (command === 'new-setup') {
+                setNewSetupName('');
+                setShowNewSetupName(true);
+              } else {
+                setChangeSetId(undefined);
+                setDraftResourcesOnly(false);
+                setView('changesets');
+              }
+            }}
+          />
           {showNewSetupName && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
               <form
@@ -913,155 +886,64 @@ export default function ConfiguredAssetsCatalog({
               {assetActionError}
             </p>
           )}
-          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {visible.map((asset) => (
-              <article
-                key={asset.resourceType}
-                className="min-w-0 rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
-              >
-                <button
-                  type="button"
-                  aria-label={`View ${asset.resourceType} configuration`}
-                  onClick={() => {
-                    if (asset.status === 'DRAFT') {
-                      setChangeSetId(asset.serviceChangeSetId || changeSetId);
-                      setDraftAsset(asset);
-                      setView('draft');
-                      return;
-                    }
-                    setSelected(asset.resourceType);
-                    setView('detail');
-                  }}
-                  className="w-full text-left focus:outline-none focus:ring-2 focus:ring-cyan-300"
-                >
-                  <h2 className="break-words text-base font-semibold text-slate-900">
-                    {asset.resourceType}
-                  </h2>
-                  <div className="mt-2 flex flex-wrap gap-2 text-xs">
-                    <span
-                      className={`rounded px-2 py-1 ${asset.authoringSource === 'portal' ? 'bg-cyan-50 text-cyan-800' : 'bg-slate-100 text-slate-700'}`}
-                    >
-                      {sourceLabel(asset.authoringSource)}
-                    </span>
-                    <span
-                      className={
-                        asset.enabled ? 'text-emerald-700' : 'text-slate-500'
-                      }
-                    >
-                      {asset.enabled ? 'Active' : 'Disabled'}
-                    </span>
-                    <span>{asset.fhirVersions.join(', ')}</span>
-                    {asset.status === 'DRAFT' && (
-                      <span className="font-semibold text-amber-800">
-                        Draft · open onboarding set
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-3 text-sm text-slate-600">
-                    {asset.businessRuleCount} business rules
-                  </p>
-                  <p className="mt-1 break-words text-xs text-slate-500">
-                    {asset.workflowName || 'No workflow configured'}
-                  </p>
-                </button>
-                {canDeleteAssets &&
-                  !changeSetId &&
-                  asset.status !== 'DRAFT' &&
-                  asset.authoringSource === 'portal' &&
-                  asset.enabled && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (
-                          !window.confirm(
-                            `Disable ${asset.resourceType}? Existing records are preserved; the resource type will no longer accept new writes.`,
-                          )
-                        )
-                          return;
-                        setAssetActionError(null);
-                        try {
-                          await disableConfiguredAsset(asset.resourceType);
-                          setAssets((current) =>
-                            current.map((item) =>
-                              item.resourceType === asset.resourceType
-                                ? { ...item, enabled: false }
-                                : item,
-                            ),
-                          );
-                        } catch (failure) {
-                          setAssetActionError(
-                            failure instanceof Error
-                              ? failure.message
-                              : 'Unable to disable this service asset.',
-                          );
-                        }
-                      }}
-                      className="mt-3 text-xs font-medium text-rose-700 underline"
-                    >
-                      Disable asset
-                    </button>
-                  )}
-              </article>
-            ))}
-            {!visible.length && (
-              <p className="col-span-full py-8 text-center text-sm text-slate-500">
-                {draftResourcesOnly
-                  ? 'No draft resources were returned for this onboarding set.'
-                  : assets.length
-                    ? 'No service assets match this filter.'
-                    : 'No service assets are configured.'}
-              </p>
-            )}
-          </div>
+          <ConfiguredAssetsList
+            assets={visible}
+            total={assets.length}
+            draftResourcesOnly={draftResourcesOnly}
+            canDeleteAssets={canDeleteAssets}
+            changeSetId={changeSetId}
+            onSelect={(asset) => {
+              if (asset.status === 'DRAFT') {
+                setChangeSetId(asset.serviceChangeSetId || changeSetId);
+                setDraftAsset(asset);
+                setView('draft');
+                return;
+              }
+              setSelected(asset.resourceType);
+              setView('detail');
+            }}
+            onDisable={async (asset) => {
+              if (
+                !window.confirm(
+                  `Disable ${asset.resourceType}? Existing records are preserved; the resource type will no longer accept new writes.`,
+                )
+              )
+                return;
+              setAssetActionError(null);
+              try {
+                await disableConfiguredAsset(asset.resourceType);
+                setAssets((current) =>
+                  current.map((item) =>
+                    item.resourceType === asset.resourceType
+                      ? { ...item, enabled: false }
+                      : item,
+                  ),
+                );
+              } catch (failure) {
+                setAssetActionError(
+                  failure instanceof Error
+                    ? failure.message
+                    : 'Unable to disable this service asset.',
+                );
+              }
+            }}
+          />
         </>
       )}
       {detail && !loading && !error && view === 'detail' && (
         <>
-          <div className="flex flex-wrap gap-3 text-sm text-slate-600">
-            <span>{sourceLabel(detail.authoringSource)}</span>
-            <span>{detail.fhirVersions.join(', ')}</span>
-            <span>{detail.enabled ? 'Active' : 'Disabled'}</span>
-          </div>
-          {detail.authoringSource === 'platform' && (
-            <p className="mt-3 border-l-4 border-slate-300 bg-slate-100 p-3 text-sm text-slate-600">
-              Platform configuration is read-only. Changes to base rules and
-              workflows must be made in the codebase.
-            </p>
-          )}
-          <nav
-            aria-label="Asset sections"
-            className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm text-cyan-700"
-          >
-            {[
-              [
-                'Interactions',
-                Object.values(detail.interactions).filter(Boolean).length,
-              ],
-              ['Search Parameters', ''],
-              ['Business Rules', detail.businessRuleCount],
-              ['Event Triggers', detail.eventTriggerCount],
-              ['AI Search', ''],
-            ].map(([title, count]) => (
-              <button
-                key={title}
-                type="button"
-                className="underline"
-                onClick={() => {
-                  const section = document.getElementById(
-                    `configured-${String(title).replace(/ /g, '-')}`,
-                  );
-                  const disclosure = section?.querySelector('details');
-                  if (disclosure) disclosure.open = true;
-                  section?.scrollIntoView({
-                    behavior: 'smooth',
-                    block: 'start',
-                  });
-                }}
-              >
-                {count} {title}
-              </button>
-            ))}
-          </nav>
+          <ServiceDetailSummary
+            detail={detail}
+            onSection={(id) => {
+              const section = document.getElementById(id);
+              const disclosure = section?.querySelector('details');
+              if (disclosure) disclosure.open = true;
+              section?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'start',
+              });
+            }}
+          />
           <div id="configured-Interactions">
             <AssetSection title="Interactions" expanded={expanded}>
               <div className="flex flex-wrap gap-2">
@@ -1125,146 +1007,34 @@ export default function ConfiguredAssetsCatalog({
               </div>
             )}
             {detail.workflowName && (
-              <div className="space-y-3">
-                <div className="w-full border border-slate-200 bg-white p-3 sm:p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <h4 className="break-words font-semibold text-slate-900">
-                        {workflow?.title ||
-                          workflow?.name ||
-                          detail.workflowName}
-                        {workflow?.name &&
-                        workflow?.title &&
-                        workflow.name !== workflow.title
-                          ? ` (${workflow.name})`
-                          : ''}
-                      </h4>
-                      {activeWorkflowRule?.authoringSource === 'platform' && (
-                        <span className="mt-1 inline-flex rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                          Platform workflow
-                        </span>
-                      )}
-                      {activeWorkflowRule?.authoringSource === 'portal' && (
-                        <span className="mt-1 inline-flex rounded bg-cyan-50 px-2 py-0.5 text-[10px] font-medium text-cyan-800">
-                          Portal workflow
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
-                      <span className="basis-full text-xs font-medium text-slate-500 sm:basis-auto">
-                        {workflowLoading
-                          ? 'Loading steps…'
-                          : workflow
-                            ? `${workflowStages.length} stages`
-                            : 'Workflow details unavailable'}
-                      </span>
-                      <button
-                        type="button"
-                        aria-expanded={workflowDetailsOpen}
-                        aria-controls="configured-workflow-details"
-                        onClick={() => setWorkflowDetailsOpen((open) => !open)}
-                        className="max-w-full rounded border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
-                      >
-                        {workflowDetailsOpen
-                          ? 'Hide definition'
-                          : 'View workflow definition'}
-                      </button>
-                      {canManage && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={openWorkflowDialog}
-                            className="max-w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            Change
-                          </button>
-                          <button
-                            type="button"
-                            disabled={
-                              activeWorkflowRule?.authoringSource ===
-                                'platform' || workflowSaving
-                            }
-                            title={
-                              activeWorkflowRule?.authoringSource === 'platform'
-                                ? 'Platform workflows cannot be removed from the portal.'
-                                : 'Remove workflow assignment'
-                            }
-                            onClick={() => void removeWorkflowAssignment()}
-                            className="max-w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            Remove
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  {workflow && (
-                    <div className="mt-3 space-y-3">
-                      {primaryWorkflowPath.length > 0 && (
-                        <div>
-                          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                            Main path
-                          </p>
-                          <p className="break-words font-mono text-xs leading-relaxed text-slate-800 sm:text-sm">
-                            {primaryWorkflowPath.join(' → ')}
-                          </p>
-                        </div>
-                      )}
-                      {conditionalWorkflowRoutes.map((route, index) => (
-                        <p
-                          key={`conditional-summary-${index}`}
-                          className="break-words text-xs text-slate-600"
-                        >
-                          <span className="font-medium">Conditional:</span>{' '}
-                          {route.from} → {route.to}
-                          {route.condition ? ` · ${route.condition}` : ''}
-                        </p>
-                      ))}
-                      {terminalWorkflowRoutes.length > 0 && (
-                        <p className="break-words text-xs text-slate-600">
-                          <span className="font-medium">Cancellation:</span>{' '}
-                          {terminalWorkflowRoutes.join(' · ')}
-                        </p>
-                      )}
-                      <div className="border-t border-slate-100 pt-2">
-                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                          When you{' '}
-                          {workflowBootstrap?.triggerOperation || 'CREATE'}{' '}
-                          {resourceArticle} {detail.resourceType}
-                        </p>
-                        {mappings.length > 0 ? (
-                          <ul className="grid gap-x-5 gap-y-1 sm:grid-cols-2">
-                            {mappings.map((mapping, index) => (
-                              <li
-                                key={`${mapping.condition}-${mapping.stage}-${index}`}
-                                className="break-words text-xs text-slate-700"
-                              >
-                                <code>{mapping.condition}</code>{' '}
-                                <span aria-hidden="true">→</span>{' '}
-                                <strong>{mapping.stage}</strong>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : rulesError ? (
-                          <p className="text-xs text-amber-800">
-                            Initial-stage routing is unavailable because
-                            business rules could not be loaded.
-                          </p>
-                        ) : (
-                          <p className="text-xs text-slate-500">
-                            No initial-stage mappings are configured.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  {!workflow && workflowError && (
-                    <p role="alert" className="mt-2 text-xs text-amber-800">
-                      {workflowError}
-                    </p>
-                  )}
-                </div>
-              </div>
+              <AssignedWorkflowSummary
+                name={detail.workflowName}
+                resourceType={detail.resourceType}
+                resourceArticle={resourceArticle}
+                workflow={workflow}
+                authoringSource={activeWorkflowRule?.authoringSource}
+                loading={workflowLoading}
+                error={workflowError}
+                stages={workflowStages.length}
+                primaryPath={primaryWorkflowPath}
+                conditionalRoutes={conditionalWorkflowRoutes}
+                terminalRoutes={terminalWorkflowRoutes}
+                triggerOperation={workflowBootstrap?.triggerOperation}
+                mappings={mappings}
+                rulesError={rulesError}
+                detailsOpen={workflowDetailsOpen}
+                canManage={canManage}
+                canRemove={
+                  activeWorkflowRule?.authoringSource !== 'platform' &&
+                  !workflowSaving
+                }
+                onCommand={(command) => {
+                  if (command === 'toggle-definition')
+                    setWorkflowDetailsOpen((open) => !open);
+                  else if (command === 'change') openWorkflowDialog();
+                  else void removeWorkflowAssignment();
+                }}
+              />
             )}
             {workflowDetailsOpen && detail.workflowName && (
               <div
@@ -1580,129 +1350,26 @@ export default function ConfiguredAssetsCatalog({
             </p>
           )}
           {workflowDialogOpen && selected && (
-            <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40">
-              <section
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="workflow-assignment-title"
-                className="h-full w-full max-w-xl overflow-y-auto bg-white p-5 shadow-xl sm:p-7"
-              >
-                <header className="mb-5 flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-cyan-800">
-                      {detail.workflowName
-                        ? 'Change workflow'
-                        : 'Assign workflow'}
-                    </p>
-                    <h3
-                      id="workflow-assignment-title"
-                      className="mt-1 text-xl font-semibold text-slate-900"
-                    >
-                      {detail.workflowName
-                        ? 'Change workflow'
-                        : 'Assign workflow'}{' '}
-                      · {selected}
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Close workflow assignment"
-                    onClick={() => setWorkflowDialogOpen(false)}
-                    className="rounded border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50"
-                  >
-                    Close
-                  </button>
-                </header>
-                <label
-                  htmlFor="workflow-definition-identifier"
-                  className="block text-sm font-medium text-slate-800"
-                >
-                  WorkflowDefinition identifier
-                </label>
-                <input
-                  id="workflow-definition-identifier"
-                  list="workflow-definition-options"
-                  value={workflowIdentifier}
-                  onChange={(event) => {
-                    setWorkflowIdentifier(event.target.value);
-                    setWorkflowVerified(null);
-                    setWorkflowDialogError(null);
-                  }}
-                  placeholder="e.g. patient-visit"
-                  className="mt-2 w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-cyan-600 focus:outline-none focus:ring-2 focus:ring-cyan-100"
-                />
-                <datalist id="workflow-definition-options">
-                  {workflowSuggestions.flatMap((definition) =>
-                    (definition.identifier || []).flatMap((identifier) =>
-                      identifier.value
-                        ? [
-                            <option
-                              key={`${identifier.system}-${identifier.value}`}
-                              value={identifier.value}
-                              label={`${definition.title || definition.name || identifier.value} (${definition.stage?.length || 0} stages)`}
-                            />,
-                          ]
-                        : [],
-                    ),
-                  )}
-                </datalist>
-                <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                  Enter the identifier.value of an existing WorkflowDefinition.
-                  Verify it exists before assigning.
-                  {workflowSuggestionsLoading
-                    ? ' Loading available workflows…'
-                    : workflowSuggestions.length
-                      ? ` ${workflowSuggestions.length} workflow definitions available.`
-                      : ''}
-                </p>
-                {workflowVerified && (
-                  <div className="mt-4 border-l-4 border-emerald-500 bg-emerald-50 p-3 text-sm text-emerald-900">
-                    <p className="font-semibold">
-                      {workflowVerified.title || workflowVerified.name}
-                    </p>
-                    <p className="mt-1">
-                      Verified identifier: {workflowIdentifier.trim()} ·{' '}
-                      {workflowVerified.stage?.length || 0} stages
-                    </p>
-                  </div>
-                )}
-                {workflowDialogError && (
-                  <p
-                    role="alert"
-                    className="mt-4 border-l-4 border-rose-500 bg-rose-50 p-3 text-sm text-rose-800"
-                  >
-                    {workflowDialogError}
-                  </p>
-                )}
-                <footer className="mt-6 flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => setWorkflowDialogOpen(false)}
-                    className="rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={
-                      workflowSaving || workflowIdentifier.trim().length === 0
-                    }
-                    onClick={() => void verifyWorkflowIdentifier()}
-                    className="rounded border border-cyan-700 bg-white px-3 py-2 text-sm font-medium text-cyan-800 hover:bg-cyan-50 disabled:opacity-50"
-                  >
-                    {workflowVerified ? 'Re-verify' : 'Verify'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={workflowSaving || !workflowVerified}
-                    onClick={() => void saveWorkflowAssignment()}
-                    className="rounded bg-cyan-800 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-900 disabled:opacity-50"
-                  >
-                    {workflowSaving ? 'Saving…' : 'Save'}
-                  </button>
-                </footer>
-              </section>
-            </div>
+            <WorkflowAssignmentDialog
+              resourceType={selected}
+              assigned={!!detail.workflowName}
+              identifier={workflowIdentifier}
+              suggestions={workflowSuggestions}
+              loadingSuggestions={workflowSuggestionsLoading}
+              verified={workflowVerified}
+              error={workflowDialogError}
+              saving={workflowSaving}
+              onIdentifier={(identifier) => {
+                setWorkflowIdentifier(identifier);
+                setWorkflowVerified(null);
+                setWorkflowDialogError(null);
+              }}
+              onCommand={(command) => {
+                if (command === 'close') setWorkflowDialogOpen(false);
+                else if (command === 'verify') void verifyWorkflowIdentifier();
+                else void saveWorkflowAssignment();
+              }}
+            />
           )}
           <div id="configured-Business-Rules">
             <AssetSection title="Business Rules" expanded={expanded}>
@@ -1894,6 +1561,11 @@ export default function ConfiguredAssetsCatalog({
         <ServiceChangeSetWorkspace
           initialId={changeSetId}
           initialSection={changeSetSection}
+          onSelect={(id) => {
+            setChangeSetId(id);
+            setDraftResourcesOnly(true);
+            setView('detail');
+          }}
           backLabel={
             selected ? 'Back to Service Detail' : 'Back to Service Assets'
           }

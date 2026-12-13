@@ -7,18 +7,18 @@ import {
 } from '@testing-library/react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentBuilderService } from '../services/agentBuilderService';
-import { buildCohortGroups } from '../components/clinician/EvaluationCohortEditor';
-import { ScoreExplanation } from '../components/clinician/EvalRunInsights';
+import { agentBuilderService } from '../../services/agentBuilderService';
+import { buildCohortGroups } from './EvaluationCohortEditor';
+import { ScoreExplanation } from './EvalRunInsights';
 import AgentBuilderPage, {
   LifecycleProgress,
   PersonaDrawer,
   qualityScoreToPercent,
   scenarioSeedGroups,
   sessionDisplayName,
-} from './AgentBuilderPage';
+} from './AgentBuilderWorkspace';
 
-vi.mock('../services/agentBuilderService', () => {
+vi.mock('../../services/agentBuilderService', () => {
   const personas = ['First persona', 'Second persona'].map((name, index) => ({
     personaId: `persona-${index}`,
     name,
@@ -45,6 +45,12 @@ vi.mock('../services/agentBuilderService', () => {
       listEvalRuns: vi.fn(async () => []),
       listEvalRunsForSeedJob: vi.fn(async () => []),
       getEval: vi.fn(),
+      getSession: vi.fn(),
+      resumeSession: vi.fn(),
+      getSessionMessages: vi.fn(),
+      updateSessionModel: vi.fn(),
+      streamMessage: vi.fn(),
+      reviewSession: vi.fn(),
     },
   };
 });
@@ -74,6 +80,102 @@ const openScenarioDraft = async () => {
 };
 
 describe('evaluation navigation', () => {
+  it('resumes transcript and switches the model without replacing the session', async () => {
+    const session = {
+      session_id: 'resume-1',
+      authoring_mode: 'FROM_SCRATCH',
+      persona_type: 'AGENT',
+      status: 'IN_PROGRESS',
+      current_phase: 1,
+      created_at: '',
+      updated_at: '',
+      persona_name: 'Resume persona',
+      selected_model_id: 'model-a',
+    };
+    vi.mocked(agentBuilderService.listSessions).mockResolvedValueOnce([
+      session,
+    ]);
+    vi.mocked(agentBuilderService.getSession).mockResolvedValue(session);
+    vi.mocked(agentBuilderService.resumeSession).mockResolvedValue({
+      session_id: session.session_id,
+      status: session.status,
+      current_phase: 1,
+      selected_model_id: 'model-b',
+      conversation_turn_count: 1,
+      conversation: [{ role: 'assistant', content: 'Retained transcript' }],
+    });
+    vi.mocked(agentBuilderService.getModels).mockResolvedValueOnce({
+      provider: 'test',
+      defaultModelId: 'model-a',
+      models: [
+        { id: 'model-a', displayName: 'Model A' },
+        { id: 'model-b', displayName: 'Model B' },
+      ],
+    });
+    vi.mocked(agentBuilderService.updateSessionModel).mockResolvedValue({
+      sessionId: 'resume-1',
+      selectedModelId: 'model-a',
+      message: 'Updated',
+    });
+    render(
+      <MemoryRouter>
+        <AgentBuilderPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('First persona');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Builder' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+    expect(await screen.findByText('Retained transcript')).toBeTruthy();
+    expect(
+      (screen.getByLabelText('Model for this session') as HTMLSelectElement)
+        .value,
+    ).toBe('model-b');
+    fireEvent.change(screen.getByLabelText('Model for this session'), {
+      target: { value: 'model-a' },
+    });
+    await waitFor(() =>
+      expect(agentBuilderService.updateSessionModel).toHaveBeenCalledWith(
+        'resume-1',
+        'model-a',
+      ),
+    );
+    expect(screen.getByText('Retained transcript')).toBeTruthy();
+    expect(agentBuilderService.resumeSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens completed authoring history read-only without resuming it', async () => {
+    const session = {
+      session_id: 'history-1',
+      authoring_mode: 'FROM_SCRATCH',
+      persona_type: 'AGENT',
+      status: 'COMPLETE',
+      current_phase: 4,
+      created_at: '',
+      updated_at: '',
+    };
+    vi.mocked(agentBuilderService.listSessions).mockResolvedValueOnce([
+      session,
+    ]);
+    vi.mocked(agentBuilderService.getSession).mockResolvedValueOnce(session);
+    vi.mocked(agentBuilderService.getSessionMessages).mockResolvedValueOnce({
+      sessionId: 'history-1',
+      messages: [{ role: 'assistant', content: 'Completed transcript' }],
+    } as Awaited<ReturnType<typeof agentBuilderService.getSessionMessages>>);
+    vi.mocked(agentBuilderService.resumeSession).mockClear();
+    render(
+      <MemoryRouter>
+        <AgentBuilderPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('First persona');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Builder' })[0]);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'View history' }),
+    );
+    expect(await screen.findByText('Completed transcript')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+    expect(agentBuilderService.resumeSession).not.toHaveBeenCalled();
+  });
   it('resizes the persona description with pointer dragging and keyboard arrows', () => {
     render(
       <PersonaDrawer
@@ -428,7 +530,7 @@ describe('evaluation navigation', () => {
     ).toHaveLength(2);
   });
 
-  it('shows the forked draft from the owned-persona list after forking', async () => {
+  it('shows the forked draft in the owned-persona list after forking', async () => {
     const forkedPersona = {
       personaId: 'persona-0',
       name: 'First persona',
@@ -465,12 +567,10 @@ describe('evaluation navigation', () => {
       await screen.findByRole('button', { name: 'Fork version' }),
     );
 
+    expect(await screen.findByText('v1-exp-1')).toBeTruthy();
     expect(
-      await screen.findByRole('button', {
-        name: /View evaluations & previous data.*v1-exp-1/i,
-      }),
-    ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Portal' })).toBeTruthy();
+      screen.getAllByRole('button', { name: /Inspect/ }).length,
+    ).toBeGreaterThan(0);
     expect(agentBuilderService.fork).toHaveBeenCalledWith(
       'persona-0',
       '1',

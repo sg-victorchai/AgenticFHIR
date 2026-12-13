@@ -1,12 +1,23 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentBuilderRoute, DataAssetsRoute } from './routes';
+import {
+  AgentBuilderRoute,
+  DataAssetsRoute,
+  PatientRecordWriteRoute,
+} from './routes';
 
-const auth = vi.hoisted(() => ({ isAuthenticated: true, token: 'allowed' }));
+const state = vi.hoisted(() => ({
+  auth: { isAuthenticated: true, token: 'allowed' },
+  ui: { role: 'clinician' as string | null },
+}));
+const assigned = vi.hoisted(() => ({ roles: ['clinician'], loading: false }));
+vi.mock('./hooks/useAssignedRoles', () => ({
+  useAssignedRoles: () => assigned,
+}));
 vi.mock('react-redux', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-redux')>()),
-  useSelector: (select: (state: unknown) => unknown) => select({ auth }),
+  useSelector: (select: (state: unknown) => unknown) => select(state),
 }));
 vi.mock('./services/auth/oidc', () => ({
   hasRealmRole: (token: string, role: string) =>
@@ -22,8 +33,8 @@ describe('catalog route authorization', () => {
   ])(
     'checks authenticated=%s and token role=%s',
     (isAuthenticated, token, allowed) => {
-      auth.isAuthenticated = isAuthenticated;
-      auth.token = token;
+      state.auth.isAuthenticated = isAuthenticated;
+      state.auth.token = token;
       render(
         <MemoryRouter initialEntries={['/data-assets']}>
           <Routes>
@@ -55,8 +66,8 @@ describe('data assets route authorization', () => {
   ])(
     'checks authenticated=%s and role=%s',
     (isAuthenticated, token, allowed) => {
-      auth.isAuthenticated = isAuthenticated;
-      auth.token = token;
+      state.auth.isAuthenticated = isAuthenticated;
+      state.auth.token = token;
       render(
         <MemoryRouter initialEntries={['/data-assets']}>
           <Routes>
@@ -76,4 +87,32 @@ describe('data assets route authorization', () => {
       expect(screen.queryByText('Home destination') !== null).toBe(!allowed);
     },
   );
+});
+
+describe('patient record write route authorization', () => {
+  it.each([
+    ['clinician', true],
+    ['psa', true],
+    ['patient', false],
+  ])('allows role %s to access a write page: %s', (role, allowed) => {
+    state.ui.role = role;
+    assigned.roles = [role];
+    render(
+      <MemoryRouter initialEntries={['/patient/123/careplan/new']}>
+        <Routes>
+          <Route
+            path="/patient/:id/careplan/new"
+            element={
+              <PatientRecordWriteRoute>
+                <p>Write form</p>
+              </PatientRecordWriteRoute>
+            }
+          />
+          <Route path="/queue" element={<p>Queue</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText('Write form') !== null).toBe(allowed);
+    expect(screen.queryByText('Queue') !== null).toBe(!allowed);
+  });
 });

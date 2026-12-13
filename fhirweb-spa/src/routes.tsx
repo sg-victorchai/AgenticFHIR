@@ -18,7 +18,7 @@ import VisitRegistrationPage from './pages/clinical/VisitRegistrationPage';
 import PsaTriagePage from './pages/clinical/PsaTriagePage';
 import ClinicalConsultPage from './pages/clinical/ClinicalConsultPage';
 import ConsultNoteDetailPage from './pages/clinical/ConsultNoteDetailPage';
-import PatientRecordsPage from './pages/PatientRecordsPage';
+import PatientRecordsRoleRoute from './pages/PatientRecordsRoleRoute';
 import PatientPortalPage from './pages/PatientPortalPage';
 import CareCoordinatorPage from './pages/CareCoordinatorPage';
 import MissionHistoryPage from './pages/MissionHistoryPage';
@@ -38,6 +38,7 @@ import AgentBuilderPage from './pages/AgentBuilderPage';
 import InformationPage from './pages/InformationPage';
 import DataAssetsPage from './pages/DataAssetsPage';
 import WorkflowApprovalsPage from './pages/WorkflowApprovalsPage';
+import { useAssignedRoles } from './hooks/useAssignedRoles';
 
 export const AgentBuilderRoute: React.FC<{ children?: React.ReactNode }> = ({
   children,
@@ -65,6 +66,18 @@ export const DataAssetsRoute: React.FC<{ children: React.ReactNode }> = ({
     <>{children}</>
   ) : (
     <Navigate to="/" replace />
+  );
+};
+
+export const PatientRecordWriteRoute: React.FC<{
+  children: React.ReactNode;
+}> = ({ children }) => {
+  const { roles, loading } = useAssignedRoles();
+  if (loading) return <p role="status">Checking record write access…</p>;
+  return roles.some((role) => ['clinician', 'psa'].includes(role)) ? (
+    <>{children}</>
+  ) : (
+    <Navigate to="/queue" replace />
   );
 };
 
@@ -203,7 +216,7 @@ const AppRoutes: React.FC = () => {
             path="/patient/:id/records"
             element={
               <RoleGuard allowed={['clinician', 'patient']}>
-                <PatientRecordsPage />
+                <PatientRecordsRoleRoute />
               </RoleGuard>
             }
           />
@@ -227,38 +240,104 @@ const AppRoutes: React.FC = () => {
           {/* Patient detail (nested) — accessible to both roles */}
           <Route path="/patient/:id" element={<PatientPage />}>
             <Route path="careplan" element={<CarePlanPage />} />
-            <Route path="careplan/new" element={<CarePlanCrudPage />} />
+            <Route
+              path="careplan/new"
+              element={
+                <PatientRecordWriteRoute>
+                  <CarePlanCrudPage />
+                </PatientRecordWriteRoute>
+              }
+            />
             <Route path="observation" element={<ObservationPage />} />
-            <Route path="observation/new" element={<ObservationCrudPage />} />
+            <Route
+              path="observation/new"
+              element={
+                <PatientRecordWriteRoute>
+                  <ObservationCrudPage />
+                </PatientRecordWriteRoute>
+              }
+            />
             <Route path="medication" element={<MedicationRequestPage />} />
             <Route
               path="medication/new"
-              element={<MedicationRequestCrudPage />}
+              element={
+                <PatientRecordWriteRoute>
+                  <MedicationRequestCrudPage />
+                </PatientRecordWriteRoute>
+              }
             />
             <Route path="encounter" element={<EncounterPage />} />
-            <Route path="encounter/new" element={<EncounterCrudPage />} />
-            <Route path="careplan/crud" element={<CarePlanCrudPage />} />
+            <Route
+              path="encounter/new"
+              element={
+                <PatientRecordWriteRoute>
+                  <EncounterCrudPage />
+                </PatientRecordWriteRoute>
+              }
+            />
+            <Route
+              path="careplan/crud"
+              element={
+                <PatientRecordWriteRoute>
+                  <CarePlanCrudPage />
+                </PatientRecordWriteRoute>
+              }
+            />
             <Route
               path="careplan/crud/:resourceId"
-              element={<CarePlanCrudPage />}
+              element={
+                <PatientRecordWriteRoute>
+                  <CarePlanCrudPage />
+                </PatientRecordWriteRoute>
+              }
             />
-            <Route path="observation/crud" element={<ObservationCrudPage />} />
+            <Route
+              path="observation/crud"
+              element={
+                <PatientRecordWriteRoute>
+                  <ObservationCrudPage />
+                </PatientRecordWriteRoute>
+              }
+            />
             <Route
               path="observation/crud/:resourceId"
-              element={<ObservationCrudPage />}
+              element={
+                <PatientRecordWriteRoute>
+                  <ObservationCrudPage />
+                </PatientRecordWriteRoute>
+              }
             />
             <Route
               path="medication/crud"
-              element={<MedicationRequestCrudPage />}
+              element={
+                <PatientRecordWriteRoute>
+                  <MedicationRequestCrudPage />
+                </PatientRecordWriteRoute>
+              }
             />
             <Route
               path="medication/crud/:resourceId"
-              element={<MedicationRequestCrudPage />}
+              element={
+                <PatientRecordWriteRoute>
+                  <MedicationRequestCrudPage />
+                </PatientRecordWriteRoute>
+              }
             />
-            <Route path="encounter/crud" element={<EncounterCrudPage />} />
+            <Route
+              path="encounter/crud"
+              element={
+                <PatientRecordWriteRoute>
+                  <EncounterCrudPage />
+                </PatientRecordWriteRoute>
+              }
+            />
             <Route
               path="encounter/crud/:resourceId"
-              element={<EncounterCrudPage />}
+              element={
+                <PatientRecordWriteRoute>
+                  <EncounterCrudPage />
+                </PatientRecordWriteRoute>
+              }
             />
           </Route>
 

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   agentBuilderService,
   TerminologyConcept,
-} from '../services/agentBuilderService';
+} from '../../services/agentBuilderService';
 
 const resourceTypes = ['Condition', 'Observation', 'MedicationRequest'];
 type TerminologyResourceType = (typeof resourceTypes)[number];

@@ -3,7 +3,7 @@ import {
   agentBuilderService,
   TerminologySearchResult,
 } from '../../services/agentBuilderService';
-import { QuickAddTenantTerminology } from '../../pages/TenantTerminologyPage';
+import { QuickAddTenantTerminology } from './TenantTerminologyPage';
 
 export interface CohortGroupDraft {
   label: string;
