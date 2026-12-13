@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   readWorkflowDefinition,
-  saveWorkflowDefinition,
   type WorkflowObject,
 } from '../../services/workflowEditorService';
 import WorkflowOverview from './WorkflowOverview';
@@ -15,10 +14,9 @@ import {
   isObject,
   isObjectArray,
   isString,
-  retained,
-  validation,
   withoutServerVersion,
 } from '../service-builder/workflowModel';
+import { useWorkflowDefinitionSave } from '../service-builder/useWorkflowDefinitionSave';
 import {
   listOperationGroups,
   type OperationGroupSummary,
@@ -47,9 +45,6 @@ export default function WorkflowDefinitionEditor({
 }: Props) {
   const [workflow, setWorkflow] = useState<WorkflowObject | null>(null);
   const [original, setOriginal] = useState<WorkflowObject | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [loadedScope, setLoadedScope] = useState('');
   const [selectedStage, setSelectedStage] = useState(0);
   const [mobileView, setMobileView] = useState<'overview' | 'edit'>('overview');
@@ -68,10 +63,26 @@ export default function WorkflowDefinitionEditor({
   const [assigneeMode, setAssigneeMode] = useState<'user' | 'fhirpath'>('user');
   const [confirmExit, setConfirmExit] = useState(false);
   const scope = JSON.stringify([changeSetId, workflowId]);
-  const scopeRef = useRef(scope);
-  const generation = useRef(0);
-  scopeRef.current = scope;
   const editable = canEdit && !!changeSetId?.trim();
+  const {
+    isSaving: busy,
+    error,
+    notice,
+    setError,
+    setNotice,
+    save: saveWorkflow,
+  } = useWorkflowDefinitionSave({
+    changeSetId,
+    workflowId,
+    canEdit: editable,
+    scope,
+    ready: loadedScope === scope,
+    onChanged,
+    onSaved: (saved) => {
+      setWorkflow(saved);
+      setOriginal(saved);
+    },
+  });
   const selectedStageValue = isObjectArray(workflow?.stage)
     ? workflow.stage[selectedStage]
     : undefined;
@@ -103,13 +114,9 @@ export default function WorkflowDefinitionEditor({
 
   useEffect(() => {
     let active = true;
-    generation.current += 1;
     setWorkflow(null);
     setOriginal(null);
     setLoadedScope('');
-    setBusy(false);
-    setError('');
-    setNotice('');
     setSelectedStage(0);
     setMobileView('overview');
     setPendingTransition(null);
@@ -119,7 +126,6 @@ export default function WorkflowDefinitionEditor({
       setError('A service change set is required.');
       return () => {
         active = false;
-        generation.current += 1;
       };
     }
     void readWorkflowDefinition(changeSetId, workflowId)
@@ -139,7 +145,6 @@ export default function WorkflowDefinitionEditor({
       });
     return () => {
       active = false;
-      generation.current += 1;
     };
   }, [changeSetId, workflowId, scope]);
 
@@ -227,59 +232,9 @@ export default function WorkflowDefinitionEditor({
     setSelectedStage(newIndex);
     setMobileView('edit');
   };
-  const save = async (event: React.FormEvent) => {
+  const save = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editable || busy || !workflow || !original || loadedScope !== scope)
-      return;
-    const errors = validation(workflow);
-    if (errors.length) {
-      setError(errors.join(' '));
-      return;
-    }
-    const requestGeneration = generation.current;
-    const isCurrent = () =>
-      scopeRef.current === scope && generation.current === requestGeneration;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await saveWorkflowDefinition(changeSetId, workflowId, canEdit, workflow);
-      onChanged?.();
-      if (!isCurrent()) return;
-      try {
-        const actual = await readWorkflowDefinition(changeSetId, workflowId);
-        if (!isCurrent()) return;
-        if (
-          !retained(
-            withoutServerVersion(original),
-            withoutServerVersion(workflow),
-            withoutServerVersion(actual),
-          )
-        )
-          setNotice(
-            'Warning: the server did not retain all changed fields. Inspect the saved workflow before continuing.',
-          );
-        else {
-          setNotice('Workflow definition saved to the change set.');
-          setWorkflow(actual);
-          setOriginal(actual);
-        }
-      } catch (failure) {
-        if (!isCurrent()) return;
-        setNotice(
-          `Warning: the workflow was saved, but read-back failed: ${failure instanceof Error ? failure.message : 'Unable to read workflow.'}`,
-        );
-      }
-    } catch (failure) {
-      if (isCurrent())
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Unable to save workflow.',
-        );
-    } finally {
-      if (isCurrent()) setBusy(false);
-    }
+    if (workflow && original) void saveWorkflow(workflow, original);
   };
 
   return (

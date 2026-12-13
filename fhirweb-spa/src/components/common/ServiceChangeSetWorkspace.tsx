@@ -6,13 +6,8 @@ import {
   listOnboardingSessions,
 } from '../../services/configuredAssetsService';
 import {
-  changeSetAction,
-  ChangeSetError,
   getServiceChangeSet,
   listServiceChangeSets,
-  markChangeSetStage,
-  removeChangeSetItem,
-  setChangeSetItemScope,
   ServiceChangeSet,
   validateServiceChangeSet,
 } from '../../services/serviceChangeSetService';
@@ -25,6 +20,9 @@ import ChangeSetSandboxData from '../service-builder/ChangeSetSandboxData';
 import ChangeSetSandboxTests from '../service-builder/ChangeSetSandboxTests';
 import ChangeSetList from '../service-builder/ChangeSetList';
 import ChangeSetResources from '../service-builder/ChangeSetResources';
+import useServiceChangeSetReviewActions from '../../hooks/useServiceChangeSetReviewActions';
+import useServiceChangeSetItemActions from '../../hooks/useServiceChangeSetItemActions';
+import { useServiceChangeSetDiscard } from '../../hooks/useServiceChangeSetDiscard';
 import {
   changeActionLabel,
   changeItemName,
@@ -101,11 +99,6 @@ export default function ServiceChangeSetWorkspace({
   const [sandboxRevision, setSandboxRevision] = useState(0);
   const [workflowId, setWorkflowId] = useState<string | null>(null);
   const [workflowDirty, setWorkflowDirty] = useState(false);
-  const [discardTarget, setDiscardTarget] = useState<{
-    id: string;
-    name: string;
-    etag: string;
-  } | null>(null);
   const [confirmRetract, setConfirmRetract] = useState(false);
   const [showChangeRequest, setShowChangeRequest] = useState(false);
   const [reviewNote, setReviewNote] = useState('');
@@ -126,6 +119,38 @@ export default function ServiceChangeSetWorkspace({
   const [storageResourceType, setStorageResourceType] = useState<string | null>(
     null,
   );
+  const runReviewAction = useServiceChangeSetReviewActions({
+    onBusy: setBusy,
+    onError: setError,
+    onNotice: setNotice,
+    onRefresh: () => setReload((value) => value + 1),
+    onSuccess: () => {
+      setConfirmRetract(false);
+      setShowChangeRequest(false);
+      setReviewNote('');
+      setReviewItems([]);
+      setElementRef('');
+    },
+    onConflict: () => setConfirmRetract(false),
+  });
+  const {
+    markStage: runMarkStage,
+    removeItem: runRemoveItem,
+    setItemScope: runSetItemScope,
+  } = useServiceChangeSetItemActions({
+    onBusy: setBusy,
+    onError: setError,
+    onNotice: setNotice,
+    onRefresh: () => setReload((value) => value + 1),
+  });
+  const discardWorkflow = useServiceChangeSetDiscard({
+    isBusy: busy,
+    onBusy: setBusy,
+    onError: setError,
+    onNotice: setNotice,
+    onRefresh: () => setReload((value) => value + 1),
+    onClearSelection: () => setSelectedId(''),
+  });
 
   useEffect(() => {
     setConfirmRetract(false);
@@ -344,19 +369,7 @@ export default function ServiceChangeSetWorkspace({
       if (!reason?.trim()) return;
       summary = reason.trim();
     }
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await markChangeSetStage(selectedId, stage, status, summary);
-      setReload((value) => value + 1);
-    } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : 'Unable to update stage.',
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runMarkStage(selectedId, stage, status, summary);
   };
 
   const stageProgress = (stageNumber: number) => (
@@ -371,136 +384,15 @@ export default function ServiceChangeSetWorkspace({
   const act = async (
     action: 'promote' | 'submit' | 'approve' | 'reject' | 'retract' | 'discard',
   ) => {
-    if (!etag) {
-      setError('This onboarding set has no ETag. Reload before continuing.');
-      return;
-    }
-    if (action === 'reject' && !reviewNote.trim()) return;
     if (action === 'discard') {
-      if (current) void openDiscard(current);
+      if (current) void discardWorkflow.prepare(current, sessionNames);
       return;
     }
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await changeSetAction(
-        selectedId,
-        action,
-        etag,
-        action === 'reject'
-          ? {
-              note: reviewNote.trim(),
-              ...(reviewItems.length ? { items: reviewItems } : {}),
-              ...(elementRef.trim() ? { elementRef: elementRef.trim() } : {}),
-            }
-          : undefined,
-      );
-      setNotice(
-        `Onboarding set ${action === 'submit' ? 'submitted for review' : action === 'reject' ? 'returned to draft with a change request' : action === 'retract' ? 'retracted and returned to draft' : `${action} completed`}.`,
-      );
-      setConfirmRetract(false);
-      setShowChangeRequest(false);
-      setReviewNote('');
-      setReviewItems([]);
-      setElementRef('');
-      setReload((value) => value + 1);
-    } catch (failure) {
-      if (failure instanceof ChangeSetError && failure.status === 412) {
-        setConfirmRetract(false);
-        setError(
-          'Someone changed this onboarding set. Review the refreshed version before continuing.',
-        );
-        setReload((value) => value + 1);
-      } else if (failure instanceof ChangeSetError)
-        setError(
-          [
-            failure.message,
-            ...failure.problems.map((problem) =>
-              [problem.item, problem.path, problem.message]
-                .filter(Boolean)
-                .join(': '),
-            ),
-          ].join('\n'),
-        );
-      else
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Unable to update the onboarding set.',
-        );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const openDiscard = async (item: ServiceChangeSet) => {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const result = await getServiceChangeSet(item.serviceChangeSetId);
-      if (!result.etag)
-        throw new Error(
-          'This onboarding set has no ETag. Reload before continuing.',
-        );
-      if (!result.data.permissions?.canDiscard)
-        throw new Error(
-          'You do not have permission to discard this onboarding set.',
-        );
-      if (result.data.title !== item.title) {
-        setReload((value) => value + 1);
-        throw new Error(
-          'The onboarding set name changed. Review the refreshed set before discarding it.',
-        );
-      }
-      setDiscardTarget({
-        id: item.serviceChangeSetId,
-        name: changeSetTitle(item.title, sessionNames, item.items),
-        etag: result.etag,
-      });
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Unable to load onboarding set.',
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const discard = async () => {
-    if (!discardTarget || busy) return;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await changeSetAction(discardTarget.id, 'discard', discardTarget.etag);
-      setDiscardTarget(null);
-      setSelectedId('');
-      setNotice(
-        'Onboarding set discarded. Its record remains available for history.',
-      );
-      setReload((value) => value + 1);
-    } catch (failure) {
-      if (failure instanceof ChangeSetError && failure.status === 412) {
-        setDiscardTarget(null);
-        setError(
-          'Someone changed this onboarding set. Review the refreshed version before continuing.',
-        );
-        setReload((value) => value + 1);
-      } else {
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Unable to discard the onboarding set.',
-        );
-        setDiscardTarget(null);
-      }
-    } finally {
-      setBusy(false);
-    }
+    await runReviewAction(selectedId, action, etag, {
+      note: reviewNote,
+      items: reviewItems,
+      elementRef,
+    });
   };
 
   const removeItem = async (type: string, key: string) => {
@@ -511,28 +403,7 @@ export default function ServiceChangeSetWorkspace({
       )
     )
       return;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await removeChangeSetItem(selectedId, type, key, etag);
-      setNotice('Item removed from the onboarding set.');
-      setReload((value) => value + 1);
-    } catch (failure) {
-      if (failure instanceof ChangeSetError && failure.status === 412) {
-        setError(
-          'Someone changed this onboarding set. Review the refreshed version before continuing.',
-        );
-        setReload((value) => value + 1);
-      } else
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Unable to remove the item.',
-        );
-    } finally {
-      setBusy(false);
-    }
+    await runRemoveItem(selectedId, type, key, etag);
   };
 
   const setItemScope = async (
@@ -540,28 +411,7 @@ export default function ServiceChangeSetWorkspace({
     key: string,
     scope: 'TENANT' | 'ALL_TENANTS',
   ) => {
-    if (!etag) return;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await setChangeSetItemScope(selectedId, type, key, etag, scope);
-      setReload((value) => value + 1);
-    } catch (failure) {
-      if (failure instanceof ChangeSetError && failure.status === 412) {
-        setError(
-          'Someone changed this onboarding set. Review the refreshed version before continuing.',
-        );
-        setReload((value) => value + 1);
-      } else
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Unable to change item scope.',
-        );
-    } finally {
-      setBusy(false);
-    }
+    await runSetItemScope(selectedId, type, key, etag, scope);
   };
 
   return (
@@ -656,19 +506,19 @@ export default function ServiceChangeSetWorkspace({
             setSelectedId(id);
             onSelect?.(id);
           }}
-          onDiscard={(item) => void openDiscard(item)}
+          onDiscard={(item) => void discardWorkflow.prepare(item, sessionNames)}
         />
       )}
-      {discardTarget && (
+      {discardWorkflow.target && (
         <ConfirmationDialog
           title="Delete onboarding set?"
-          message={`Type "${discardTarget.name}" to discard this onboarding set and remove its sandbox. Its record remains available for history.`}
-          requiredText={discardTarget.name}
+          message={`Type "${discardWorkflow.target.name}" to discard this onboarding set and remove its sandbox. Its record remains available for history.`}
+          requiredText={discardWorkflow.target.name}
           confirmLabel="Delete onboarding set"
           tone="danger"
           busy={busy}
-          onCancel={() => setDiscardTarget(null)}
-          onConfirm={discard}
+          onCancel={discardWorkflow.cancel}
+          onConfirm={discardWorkflow.discard}
         />
       )}
       {confirmRetract && (

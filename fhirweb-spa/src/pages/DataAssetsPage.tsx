@@ -2,28 +2,22 @@ import React, { useEffect, useMemo, useState } from 'react';
 import ConfiguredAssetsCatalog from '../components/common/ConfiguredAssetsCatalog';
 import ResourceCatalogView from '../components/common/ResourceCatalogView';
 export { buildStructureTree } from '../components/common/ResourceDefinitionViews';
-import {
-  CapabilityResource,
-  DataAssetDetails,
-  getDataAssetDetails,
-  getDataAssetDefinitionUrls,
-  listDataAssets,
-} from '../services/fhir/dataAssetsService';
+import { CapabilityResource } from '../services/fhir/dataAssetsService';
+import { useDataAssetsCatalog } from '../hooks/useDataAssetsCatalog';
 
 const DataAssetsPage: React.FC = () => {
   const [tab, setTab] = useState<'resources' | 'configured'>('resources');
   const [returnToAsset, setReturnToAsset] = useState<string | null>(null);
-  const [resources, setResources] = useState<CapabilityResource[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<CapabilityResource | null>(null);
-  const [details, setDetails] = useState<DataAssetDetails | null>(null);
-  const [detailsLoading, setDetailsLoading] = useState(false);
-  const [definitionUrls, setDefinitionUrls] = useState<Record<
-    string,
-    string | undefined
-  > | null>(null);
+  const {
+    resources,
+    loading,
+    loadError,
+    details,
+    detailsLoading,
+    definitionUrls,
+  } = useDataAssetsCatalog(selected);
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -32,55 +26,6 @@ const DataAssetsPage: React.FC = () => {
       document.title = previousTitle;
     };
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    void listDataAssets().then(
-      (items) => {
-        if (!active) return;
-        setResources(items);
-        setLoadError(null);
-        setLoading(false);
-      },
-      (error: unknown) => {
-        if (!active) return;
-        setLoadError(
-          error instanceof Error
-            ? error.message
-            : 'Unable to load FHIR service assets.',
-        );
-        setLoading(false);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!selected) {
-      setDetails(null);
-      return;
-    }
-    let active = true;
-    setDetails(null);
-    setDetailsLoading(true);
-    void getDataAssetDetails(selected).then(
-      (result) => {
-        if (!active) return;
-        setDetails(result);
-        setDetailsLoading(false);
-      },
-      () => {
-        if (!active) return;
-        setDetailsLoading(false);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [selected]);
 
   const catalogResources = useMemo(
     () =>
@@ -94,23 +39,6 @@ const DataAssetsPage: React.FC = () => {
       ),
     [resources],
   );
-  useEffect(() => {
-    let active = true;
-    if (!catalogResources.length) return;
-    setDefinitionUrls(null);
-    void getDataAssetDefinitionUrls(
-      catalogResources.map((resource) => resource.type),
-    )
-      .then((urls) => {
-        if (active) setDefinitionUrls(urls);
-      })
-      .catch(() => {
-        if (active) setDefinitionUrls({});
-      });
-    return () => {
-      active = false;
-    };
-  }, [catalogResources]);
   const visibleResources = useMemo(() => {
     const value = filter.trim().toLowerCase();
     if (!value) return catalogResources;

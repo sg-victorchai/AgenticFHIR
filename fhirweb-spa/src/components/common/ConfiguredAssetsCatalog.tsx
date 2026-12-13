@@ -1,15 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  AssetBusinessRule,
   assignConfiguredAssetWorkflow,
   ConfiguredAsset,
-  ConfiguredAssetDetail,
-  disableConfiguredAsset,
   findWorkflowDefinition,
-  getAssetBusinessRules,
-  getConfiguredAsset,
-  getConfiguredAssetWorkflow,
-  listConfiguredAssets,
   listWorkflowDefinitions,
   removeConfiguredAssetWorkflow,
   WorkflowDefinition,
@@ -30,6 +23,7 @@ import ServiceDetailSummary from '../service-builder/ServiceDetailSummary';
 import ConfiguredAssetsToolbar from '../service-builder/ConfiguredAssetsToolbar';
 import WorkflowAssignmentDialog from '../service-builder/WorkflowAssignmentDialog';
 import AssignedWorkflowSummary from '../service-builder/AssignedWorkflowSummary';
+import { useConfiguredAssetCatalogData } from '../../hooks/useConfiguredAssetCatalogData';
 import {
   conditionalRoutes,
   isTerminalStage,
@@ -42,8 +36,6 @@ import {
   workflowTransitionCount,
 } from '../service-builder/configuredAssetsWorkflowModel';
 
-const messageFor = (error: unknown) =>
-  error instanceof Error ? error.message : 'Unable to load configured assets.';
 const controlClass =
   'rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100';
 const defaultSkill = 'fhir4java-model-resource-entity';
@@ -132,13 +124,7 @@ export default function ConfiguredAssetsCatalog({
 }) {
   const [canManage, setCanManage] = useState(false);
   const [canDeleteAssets, setCanDeleteAssets] = useState(false);
-  const [assets, setAssets] = useState<ConfiguredAsset[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [detail, setDetail] = useState<ConfiguredAssetDetail | null>(null);
-  const [rules, setRules] = useState<AssetBusinessRule[]>([]);
-  const [workflow, setWorkflow] = useState<WorkflowDefinition | null>(null);
-  const [workflowError, setWorkflowError] = useState<string | null>(null);
-  const [workflowLoading, setWorkflowLoading] = useState(false);
   const [workflowDetailsOpen, setWorkflowDetailsOpen] = useState(false);
   const [workflowDialogOpen, setWorkflowDialogOpen] = useState(false);
   const [workflowIdentifier, setWorkflowIdentifier] = useState('');
@@ -156,7 +142,6 @@ export default function ConfiguredAssetsCatalog({
     null,
   );
   const [workflowSaving, setWorkflowSaving] = useState(false);
-  const [rulesError, setRulesError] = useState<string | null>(null);
   const [openAddRuleOnRulesView, setOpenAddRuleOnRulesView] = useState(false);
   const [view, setView] = useState<
     | 'detail'
@@ -186,15 +171,29 @@ export default function ConfiguredAssetsCatalog({
   }>({ context: 'new', entrySkill: 'fhir4java-model-resource-entity' });
   const [updateMenuOpen, setUpdateMenuOpen] = useState(false);
   const [returnToSection, setReturnToSection] = useState<string | null>(null);
-  const [loadedDetailKey, setLoadedDetailKey] = useState('');
   const [filter, setFilter] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [assetActionError, setAssetActionError] = useState<string | null>(null);
+  const {
+    assets,
+    detail,
+    rules,
+    workflow,
+    workflowError,
+    workflowLoading,
+    rulesError,
+    loadedDetailKey,
+    loading,
+    error,
+    assetActionError,
+    disableAsset,
+  } = useConfiguredAssetCatalogData(selected, changeSetId, attempt);
 
   useEffect(() => {
     setSelectingDataSourceSet(false);
+  }, [selected]);
+
+  useEffect(() => {
+    setWorkflowDetailsOpen(false);
   }, [selected]);
 
   useEffect(() => {
@@ -218,63 +217,6 @@ export default function ConfiguredAssetsCatalog({
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError(null);
-    setRulesError(null);
-    setDetail(null);
-    setRules([]);
-    setWorkflow(null);
-    setWorkflowError(null);
-    setWorkflowDetailsOpen(false);
-    const load = async () => {
-      if (!selected) {
-        const result = changeSetId
-          ? await listConfiguredAssets(changeSetId)
-          : await listConfiguredAssets();
-        if (active) setAssets(result);
-        return;
-      }
-      const [assetResult, rulesResult] = await Promise.allSettled([
-        getConfiguredAsset(selected),
-        getAssetBusinessRules(selected, changeSetId),
-      ]);
-      if (!active) return;
-      if (assetResult.status === 'fulfilled') {
-        setDetail(assetResult.value);
-        setLoadedDetailKey(`${selected}:${changeSetId || ''}`);
-      } else throw assetResult.reason;
-      if (rulesResult.status === 'fulfilled') setRules(rulesResult.value);
-      else setRulesError(messageFor(rulesResult.reason));
-      if (assetResult.value.workflowName) {
-        setWorkflowLoading(true);
-        const workflowResult = await getConfiguredAssetWorkflow(selected).then(
-          (value) => ({ status: 'fulfilled' as const, value }),
-          (reason: unknown) => ({ status: 'rejected' as const, reason }),
-        );
-        if (!active) return;
-        if (workflowResult.status === 'fulfilled') {
-          setWorkflow(workflowResult.value);
-          setWorkflowError(null);
-        } else {
-          setWorkflowError(messageFor(workflowResult.reason));
-        }
-        setWorkflowLoading(false);
-      }
-    };
-    void load()
-      .catch((failure) => {
-        if (active) setError(messageFor(failure));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selected, attempt, changeSetId]);
 
   useEffect(() => {
     if (
@@ -758,22 +700,10 @@ export default function ConfiguredAssetsCatalog({
                 )
               )
                 return;
-              setAssetActionError(null);
               try {
-                await disableConfiguredAsset(asset.resourceType);
-                setAssets((current) =>
-                  current.map((item) =>
-                    item.resourceType === asset.resourceType
-                      ? { ...item, enabled: false }
-                      : item,
-                  ),
-                );
-              } catch (failure) {
-                setAssetActionError(
-                  failure instanceof Error
-                    ? failure.message
-                    : 'Unable to disable this service asset.',
-                );
+                await disableAsset(asset.resourceType);
+              } catch {
+                // The data hook owns and exposes the action error.
               }
             }}
           />
