@@ -9,15 +9,28 @@ import {
 } from '../../types/agent';
 import {
   parseAgentResponse,
-  extractMissionId,
 } from '../../utils/agentResponseParser';
+import { normalizeMissionPayload } from '../../utils/normalizeMissionPayload';
 import { fetchWithTimeout } from '../../utils/fetchWithTimeout';
 import { extractOperationOutcomeText } from '../../utils/fhirError';
 import { getAuthenticatedHeaders } from '../../services/auth/oidc';
-import { useSSESubscription } from '../../hooks/useSSESubscription';
+import {
+  useAgentMissionLifecycle,
+  type MissionInterventionResolution,
+  type MissionLifecycleEvent,
+} from '../../hooks/useAgentMissionLifecycle';
 import { fhirApi } from '../../services/fhir/client';
 import { useSttConfig } from '../../hooks/useSttConfig';
 import { useRealtimeSpeechToText } from '../../hooks/useRealtimeSpeechToText';
+import {
+  ASSISTANT_NAME,
+  hasVoiceSendCommand,
+  joinRecognizedWords,
+  stripVoiceSendCommand,
+  VOICE_SEND_SETTLE_MS,
+} from '../../utils/voiceSendCommand';
+
+export { ASSISTANT_NAME } from '../../utils/voiceSendCommand';
 
 const PATIENT_RECORD_TAGS = [
   'Encounter',
@@ -75,31 +88,11 @@ const getSpeechRecognition = (): any =>
     : (window as any).SpeechRecognition ||
       (window as any).webkitSpeechRecognition;
 
-export const ASSISTANT_NAME = 'Nova';
-
 const isMobileDevice = () =>
   typeof navigator !== 'undefined' &&
   (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
     // iPadOS reports a desktop Safari user agent.
     (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
-
-const joinWords = (first: string, second: string) =>
-  first && second ? `${first} ${second}` : first || second;
-
-// Trailing send command: "Nova, over to you" / "Nova, please check" or "over to Nova".
-// A bare trailing "Nova" does not send: phones split "Nova… over to you" at the pause.
-// 发送 covers Mandarin, where recognizers do not transcribe the English name reliably.
-const VOICE_SEND_LEAD_IN = '(?:over to|thanks|thank you|okay|ok|hey)';
-const VOICE_SEND_SUFFIX =
-  '(?:over to you|over|please check|please send|go ahead|go|send it|send)';
-// Common recogniser spellings of the spoken name.
-const VOICE_NAME = `(?:${ASSISTANT_NAME}|novah|noba|nava)`;
-const VOICE_SEND_PATTERN = new RegExp(
-  `[\\s,.!?，。—-]*(?:\\b${VOICE_SEND_LEAD_IN}[\\s,]+${VOICE_NAME}\\b|\\b${VOICE_NAME}[\\s,.!?—-]+${VOICE_SEND_SUFFIX}\\b|发送)[\\s,.!?，。—-]*$`,
-  'i',
-);
-// Wait for speech to settle before sending on a command seen only in interim results.
-const VOICE_SEND_SETTLE_MS = 900;
 
 export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   isOpen,
@@ -151,14 +144,6 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   const modalRef = useRef<HTMLDivElement>(null);
   const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const modalPositionRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  // Mission completion is primarily detected via SSE "update AgentMission" events
-  // (see Persona_Integration_Guide.md); these refs back a polling fallback only.
-  const missionWatchIdRef = useRef<string | null>(null);
-  const missionResolvedRef = useRef(true);
-  const overallTimeoutRef = useRef<NodeJS.Timeout>();
-  const finalTimeoutRef = useRef<NodeJS.Timeout>();
-  const fallbackPollIntervalRef = useRef<NodeJS.Timeout>();
-
   const applyModalPosition = (x: number, y: number) => {
     modalPositionRef.current = { x, y };
     if (!modalRef.current) return;
@@ -173,123 +158,6 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     } catch {
       return { message: text };
     }
-  };
-
-  const normalizeMissionPayload = (
-    payload: any,
-    headers?: Headers,
-  ): MissionExecutionResult => {
-    const asObject = payload && typeof payload === 'object' ? payload : {};
-
-    let parsedResult: any = null;
-    if (typeof asObject.result === 'string' && asObject.result.trim()) {
-      parsedResult = parseJsonSafely(asObject.result);
-    } else if (asObject.result && typeof asObject.result === 'object') {
-      parsedResult = asObject.result;
-    }
-
-    const summaryText =
-      (typeof parsedResult?.summary === 'string' && parsedResult.summary) ||
-      (typeof parsedResult?.parameters?.summary === 'string' &&
-        parsedResult.parameters.summary) ||
-      (typeof asObject.summary === 'string' && asObject.summary) ||
-      (typeof asObject.message === 'string' && asObject.message) ||
-      undefined;
-
-    const resultOutputs =
-      parsedResult?.outputs && typeof parsedResult.outputs === 'object'
-        ? parsedResult.outputs
-        : {};
-    const payloadOutputs =
-      asObject.outputs && typeof asObject.outputs === 'object'
-        ? asObject.outputs
-        : {};
-
-    const outputs: MissionExecutionResult['outputs'] = {
-      ...(resultOutputs as Record<string, any>),
-      ...(payloadOutputs as Record<string, any>),
-      response:
-        (payloadOutputs as any).response ||
-        (resultOutputs as any).response ||
-        summaryText,
-      confidence:
-        typeof (payloadOutputs as any).confidence === 'number'
-          ? (payloadOutputs as any).confidence
-          : typeof (resultOutputs as any).confidence === 'number'
-            ? (resultOutputs as any).confidence
-            : typeof parsedResult?.confidence === 'number'
-              ? parsedResult.confidence
-              : typeof asObject.confidence === 'number'
-                ? asObject.confidence
-                : undefined,
-      sources:
-        (payloadOutputs as any).sources || (resultOutputs as any).sources,
-      disclaimer:
-        (payloadOutputs as any).disclaimer || (resultOutputs as any).disclaimer,
-      executionTimeMs:
-        (payloadOutputs as any).executionTimeMs ||
-        (resultOutputs as any).executionTimeMs ||
-        parsedResult?.durationMs ||
-        asObject.durationMs,
-      tokensUsed:
-        (payloadOutputs as any).tokensUsed || (resultOutputs as any).tokensUsed,
-      costBreakdown:
-        (payloadOutputs as any).costBreakdown ||
-        (resultOutputs as any).costBreakdown,
-      groundingEvidence:
-        (payloadOutputs as any).groundingEvidence ||
-        (resultOutputs as any).groundingEvidence ||
-        parsedResult?.groundingEvidence ||
-        parsedResult?.parameters?.groundingEvidence ||
-        asObject.groundingEvidence,
-      reasoningTrace:
-        (payloadOutputs as any).reasoningTrace ||
-        (resultOutputs as any).reasoningTrace ||
-        parsedResult?.reasoningTrace ||
-        parsedResult?.parameters?.reasoningTrace ||
-        asObject.reasoningTrace,
-    };
-
-    const missionIdFromHeader = headers
-      ? extractMissionId({
-          text: '',
-          headers: {
-            location: headers.get('location') || '',
-            'x-mission-id': headers.get('x-mission-id') || '',
-            'x-execution-id': headers.get('x-execution-id') || '',
-          },
-          metadata: asObject,
-        })
-      : null;
-
-    const missionId =
-      asObject.missionId ||
-      asObject.id ||
-      asObject.executionId ||
-      missionIdFromHeader ||
-      '';
-
-    const status = String(
-      asObject.status || parsedResult?.status || 'PENDING',
-    ).toUpperCase() as MissionExecutionResult['status'];
-    const failureReason =
-      asObject.failureReason ||
-      parsedResult?.failureReason ||
-      asObject.error ||
-      (parsedResult?.success === false
-        ? 'Mission execution failed'
-        : undefined);
-
-    return {
-      missionId,
-      status,
-      goal: asObject.goal || '',
-      outputs,
-      failureReason,
-      startedAt: asObject.startedAt || asObject.createdAt,
-      completedAt: asObject.completedAt,
-      auditTrail: asObject.auditTrail,
-    };
   };
 
   useEffect(() => {
@@ -307,38 +175,6 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     // Keep the newest dictated words in view once the box stops growing.
     if (overflowing && isListening) element.scrollTop = element.scrollHeight;
   }, [input, isListening]);
-
-  useEffect(() => {
-    return () => {
-      clearMissionWatchers();
-      recognitionRef.current?.abort();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setVoiceMode(false);
-      recognitionRef.current?.abort();
-      setConversations([]);
-      setError(null);
-      setHitlReason(null);
-      setCurrentMissionId(null);
-      setPendingIntervention(null);
-      setInterventionNotes('');
-      conversationIdRef.current = newConversationId();
-      sessionStartedAtRef.current = new Date(
-        Date.now() - 2 * 60 * 1000,
-      ).toISOString();
-      setIsDragging(false);
-      if (modalRef.current) {
-        modalRef.current.style.left = '';
-        modalRef.current.style.top = '';
-      }
-      missionResolvedRef.current = true;
-      missionWatchIdRef.current = null;
-      clearMissionWatchers();
-    }
-  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
@@ -532,24 +368,6 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     setConversations((prev) => [...prev, agentMessage]);
   };
 
-  // Give SSE a short head start, then use polling if the stream misses an event.
-  const MISSION_WAIT_TIMEOUT_MS = 15000;
-  // Fallback poll cadence after the primary SSE wait times out.
-  const FALLBACK_POLL_INTERVAL_MS = 3000;
-  // Extra polling window after the primary SSE wait times out, before
-  // reporting a timeout to the user.
-  const MISSION_FINAL_TIMEOUT_MS = 60000;
-
-  const clearMissionWatchers = () => {
-    if (overallTimeoutRef.current) clearTimeout(overallTimeoutRef.current);
-    if (finalTimeoutRef.current) clearTimeout(finalTimeoutRef.current);
-    if (fallbackPollIntervalRef.current)
-      clearInterval(fallbackPollIntervalRef.current);
-    overallTimeoutRef.current = undefined;
-    finalTimeoutRef.current = undefined;
-    fallbackPollIntervalRef.current = undefined;
-  };
-
   const refreshRecordsIfWritten = (mission: MissionExecutionResult) => {
     const wroteRecords =
       (mission.outputs?.createdResourceIds?.length ?? 0) > 0 ||
@@ -558,40 +376,6 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     if (wroteRecords) {
       dispatch(fhirApi.util.invalidateTags([...PATIENT_RECORD_TAGS]));
     }
-  };
-
-  const handleMissionResolution = (mission: MissionExecutionResult) => {
-    if (missionResolvedRef.current) return;
-
-    if (mission.status === 'COMPLETED') {
-      missionResolvedRef.current = true;
-      clearMissionWatchers();
-      refreshRecordsIfWritten(mission);
-      if (mission.outputs?.response) {
-        addAgentMessage(mission.outputs.response, mission.outputs);
-      } else {
-        addAgentMessage(
-          'Mission completed, but no response body was returned.',
-        );
-      }
-      setLoading(false);
-    } else if (mission.status === 'FAILED') {
-      missionResolvedRef.current = true;
-      clearMissionWatchers();
-      setError(mission.failureReason || 'Mission execution failed');
-      setLoading(false);
-    } else if (mission.status === 'AWAITING_INTERVENTION') {
-      if (isClinician) {
-        void resolveClinicianIntervention(mission);
-        return;
-      }
-      missionResolvedRef.current = true;
-      clearMissionWatchers();
-      // HITL (Human-In-The-Loop) triggered - assessment suspended for human review
-      setHitlReason(mission.failureReason || 'Assessment under review');
-      setLoading(false);
-    }
-    // Otherwise still RUNNING/PENDING — keep waiting for the next SSE event or poll tick.
   };
 
   const loadPendingIntervention = async (
@@ -624,68 +408,117 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     };
   };
 
-  const resolveClinicianIntervention = async (
+  const resolveMissionIntervention = async (
     mission: MissionExecutionResult,
-  ) => {
+  ): Promise<MissionInterventionResolution<PendingIntervention>> => {
+    if (!isClinician) return { outcome: 'suspend' };
+
     let intervention: PendingIntervention | null;
     try {
       intervention = await loadPendingIntervention(mission.missionId);
     } catch {
-      return; // Transient — the next SSE event or poll tick retries.
+      return { outcome: 'continue' };
     }
     // No pending row yet means a submitted decision is still resuming the mission.
-    if (!intervention || missionResolvedRef.current) return;
-    missionResolvedRef.current = true;
-    clearMissionWatchers();
-    if (!intervention.steps.length) {
-      intervention.steps = mission.outputs?.proposedPlan?.steps ?? [];
-    }
-    setPendingIntervention(intervention);
-    setLoading(false);
+    if (!intervention) return { outcome: 'continue' };
+    return {
+      outcome: 'suspend',
+      value: {
+        ...intervention,
+        steps: intervention.steps.length
+          ? intervention.steps
+          : mission.outputs?.proposedPlan?.steps ?? [],
+      },
+    };
   };
 
-  const checkMissionOnce = async (missionId: string) => {
-    if (missionResolvedRef.current) return;
-    try {
-      const mission = await fetchMissionStatus(missionId);
-      handleMissionResolution(mission);
-    } catch {
-      // Transient error — rely on the next SSE event, fallback poll tick, or overall timeout.
-    }
-  };
-
-  const startFallbackPolling = (missionId: string) => {
-    if (fallbackPollIntervalRef.current) return;
-    fallbackPollIntervalRef.current = setInterval(() => {
-      if (missionResolvedRef.current) return;
-      void checkMissionOnce(missionId);
-    }, FALLBACK_POLL_INTERVAL_MS);
-  };
-
-  // Watches a mission for completion primarily via SSE "update AgentMission"
-  // events (see Persona_Integration_Guide.md); only falls back to polling if
-  // the SSE wait times out.
-  const watchMissionForCompletion = (missionId: string) => {
-    clearMissionWatchers();
-    missionResolvedRef.current = false;
-    missionWatchIdRef.current = missionId;
-
-    overallTimeoutRef.current = setTimeout(() => {
-      if (missionResolvedRef.current) return;
-      startFallbackPolling(missionId);
-      finalTimeoutRef.current = setTimeout(() => {
-        if (missionResolvedRef.current) return;
-        missionResolvedRef.current = true;
-        clearMissionWatchers();
+  const handleMissionLifecycleEvent = (event: MissionLifecycleEvent) => {
+    switch (event.type) {
+      case 'submitting':
+        setConversations((prev) => [
+          ...prev,
+          { role: 'user', content: event.goal, timestamp: new Date() },
+        ]);
+        setInput('');
+        setLoading(true);
+        setError(null);
+        setHitlReason(null);
+        break;
+      case 'started':
+        setCurrentMissionId(event.mission.missionId);
+        break;
+      case 'completed':
+        refreshRecordsIfWritten(event.mission);
+        if (event.mission.outputs?.response) {
+          addAgentMessage(event.mission.outputs.response, event.mission.outputs);
+        } else {
+          addAgentMessage(
+            'Mission completed, but no response body was returned.',
+          );
+        }
+        setLoading(false);
+        break;
+      case 'intervention':
+        if (isClinician) {
+          setPendingIntervention(event.value as PendingIntervention);
+        } else {
+          // HITL suspends patient assessment until a human review is complete.
+          setHitlReason(
+            event.mission.failureReason || 'Assessment under review',
+          );
+        }
+        setLoading(false);
+        break;
+      case 'failed':
+      case 'request-error':
+        setError(event.message);
+        setLoading(false);
+        break;
+      case 'timeout':
         setError('Request timed out. Please try again.');
         setLoading(false);
-      }, agentConfig.missionTimeoutMs ?? MISSION_FINAL_TIMEOUT_MS);
-    }, MISSION_WAIT_TIMEOUT_MS);
-
-    // Guard against a race where the mission already changed state before we
-    // started watching.
-    void checkMissionOnce(missionId);
+        break;
+    }
   };
+
+  const missionLifecycle = useAgentMissionLifecycle<PendingIntervention>({
+    enabled: isOpen,
+    missionTimeoutMs: agentConfig.missionTimeoutMs,
+    submitMission: submitMissionRequest,
+    fetchMissionStatus,
+    onAwaitingIntervention: resolveMissionIntervention,
+    onEvent: handleMissionLifecycleEvent,
+  });
+
+  useEffect(() => {
+    return () => {
+      missionLifecycle.cancel();
+      recognitionRef.current?.abort();
+    };
+  }, [missionLifecycle.cancel]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setVoiceMode(false);
+      recognitionRef.current?.abort();
+      setConversations([]);
+      setError(null);
+      setHitlReason(null);
+      setCurrentMissionId(null);
+      setPendingIntervention(null);
+      setInterventionNotes('');
+      conversationIdRef.current = newConversationId();
+      sessionStartedAtRef.current = new Date(
+        Date.now() - 2 * 60 * 1000,
+      ).toISOString();
+      setIsDragging(false);
+      if (modalRef.current) {
+        modalRef.current.style.left = '';
+        modalRef.current.style.top = '';
+      }
+      missionLifecycle.cancel();
+    }
+  }, [isOpen, missionLifecycle.cancel]);
 
   const submitInterventionDecision = async (decision: string) => {
     if (!pendingIntervention) return;
@@ -734,27 +567,13 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
       setPendingIntervention(null);
       setInterventionNotes('');
       setLoading(true);
-      watchMissionForCompletion(missionId);
+      missionLifecycle.watch(missionId);
     } catch (err: any) {
       setError(err?.message || 'Unable to submit decision. Please try again.');
     } finally {
       setIsSubmittingDecision(false);
     }
   };
-
-  useSSESubscription({
-    topics: ['AgentMission'],
-    actions: ['update'],
-    autoConnect: isOpen,
-    onEvent: (event) => {
-      if (
-        event.resourceType === 'AgentMission' &&
-        event.resourceId === missionWatchIdRef.current
-      ) {
-        void checkMissionOnce(event.resourceId);
-      }
-    },
-  });
 
   const toggleVoiceInput = () => {
     if (sttConfig.loading || sttConfig.error) return;
@@ -794,7 +613,7 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
       clearTimeout(settleTimer);
       pendingSend = null;
       recognition.onresult = null;
-      const message = text.replace(VOICE_SEND_PATTERN, '').trim();
+      const message = stripVoiceSendCommand(text);
       setInput('');
       if (message) void sendMessage(message);
     };
@@ -811,22 +630,22 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
         if (!text) continue;
         if (event.results[index].isFinal) {
           if (text !== lastFinal) {
-            committed = joinWords(committed, text);
+            committed = joinRecognizedWords(committed, text);
             lastFinal = text;
           }
         } else {
-          interim = joinWords(interim, text);
+          interim = joinRecognizedWords(interim, text);
         }
       }
-      if (VOICE_SEND_PATTERN.test(committed)) {
+      if (hasVoiceSendCommand(committed)) {
         sendDictation(committed);
         recognition.stop();
         return;
       }
-      const visible = joinWords(committed, interim);
+      const visible = joinRecognizedWords(committed, interim);
       setInput(visible);
       // Some engines finalize late (desktop Chrome) or only on stop (Safari).
-      if (VOICE_SEND_PATTERN.test(visible)) {
+      if (hasVoiceSendCommand(visible)) {
         pendingSend = visible;
         settleTimer = setTimeout(() => {
           if (!pendingSend) return;
@@ -897,43 +716,7 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   const sendMessage = async (text: string) => {
     const message = text.trim();
     if (!message) return;
-
-    const userMessage: ConversationMessage = {
-      role: 'user',
-      content: message,
-      timestamp: new Date(),
-    };
-
-    setConversations((prev) => [...prev, userMessage]);
-    setInput('');
-    setLoading(true);
-    setError(null);
-    setHitlReason(null);
-
-    try {
-      const mission = await submitMissionRequest(message);
-      if (!mission.missionId) {
-        throw new Error('No mission ID returned by the agent service.');
-      }
-
-      setCurrentMissionId(mission.missionId);
-
-      if (mission.status === 'COMPLETED' && mission.outputs?.response) {
-        refreshRecordsIfWritten(mission);
-        addAgentMessage(mission.outputs.response, mission.outputs);
-        setLoading(false);
-        return;
-      }
-
-      if (mission.status === 'FAILED') {
-        throw new Error(mission.failureReason || 'Mission execution failed.');
-      }
-
-      watchMissionForCompletion(mission.missionId);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to send message. Please try again.');
-      setLoading(false);
-    }
+    await missionLifecycle.submit(message);
   };
 
   if (!isOpen) return null;

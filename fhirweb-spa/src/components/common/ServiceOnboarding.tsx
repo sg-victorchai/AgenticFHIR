@@ -6,23 +6,9 @@ import OnboardingTranscript from '../service-builder/OnboardingTranscript';
 import OnboardingPhaseNavigation from '../service-builder/OnboardingPhaseNavigation';
 import OnboardingCompletion from '../service-builder/OnboardingCompletion';
 import OnboardingComposer from '../service-builder/OnboardingComposer';
-import OnboardingHistory, {
-  type SessionListItem,
-} from '../service-builder/OnboardingHistory';
-import {
-  abandonOnboardingSession,
-  getOnboardingSession,
-  listOnboardingSessions,
-  OnboardingSessionSummary,
-  pauseOnboardingSession,
-} from '../../services/configuredAssetsService';
-import {
-  getServiceChangeSet,
-  listServiceChangeSets,
-} from '../../services/serviceChangeSetService';
+import OnboardingHistory from '../service-builder/OnboardingHistory';
 import {
   type ChatMessage,
-  sessionTitleStorageKey,
   phases,
   storageSkill,
   ruleSkill,
@@ -33,15 +19,12 @@ import {
   tokenBadges,
   completionChanges,
   toolProgressText,
-  conversationMessages,
 } from '../service-builder/onboardingModel';
 import { useOnboardingConnection } from '../service-builder/useOnboardingConnection';
 import { useOnboardingTurn } from '../service-builder/useOnboardingTurn';
-import {
-  startOnboardingSession,
-  resumeOnboardingSession,
-  type OnboardingLaunch,
-} from '../service-builder/onboardingSessions';
+import type { OnboardingLaunch } from '../service-builder/onboardingSessions';
+import { useOnboardingLifecycle } from '../service-builder/useOnboardingLifecycle';
+import { getServiceChangeSet } from '../../services/serviceChangeSetService';
 
 export default function ServiceOnboarding({
   onBack,
@@ -67,40 +50,111 @@ export default function ServiceOnboarding({
   startImmediately?: boolean;
   initialSessionId?: string;
 }) {
-  const [sessions, setSessions] = useState<SessionListItem[]>([]);
-  const [session, setSession] = useState<OnboardingSessionSummary | null>(null);
   const [draftEvidence, setDraftEvidence] = useState<ReturnType<
     typeof draftStageEvidence
   > | null>(null);
-  const [showSessionHistory, setShowSessionHistory] =
-    useState(!startImmediately);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [composerHeight, setComposerHeight] = useState(112);
   const [phase, setPhase] = useState(1);
   const [selectedStage, setSelectedStage] = useState<number | null>(null);
-  const [complete, setComplete] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [abandoningSession, setAbandoningSession] =
-    useState<OnboardingSessionSummary | null>(null);
-  const [abandonmentName, setAbandonmentName] = useState('');
-  const [abandonmentError, setAbandonmentError] = useState<string | null>(null);
-  const [abandoning, setAbandoning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [sessionError, setSessionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [badges, setBadges] = useState<string[]>([]);
   const [turnText, setTurnText] = useState('');
   const transcriptRef = useRef<HTMLDivElement>(null);
   const followTranscript = useRef(true);
-  const autoStartRequested = useRef(false);
-  const sessionId = session?.sessionId;
+  const lifecycle = useOnboardingLifecycle(
+    launch,
+    startImmediately,
+    initialSessionId,
+    {
+      onStarted: (prepared) => {
+        setMessages([]);
+        setPhase(prepared.phase);
+        setBadges([]);
+        setTurnText('');
+        setMessages([{ role: 'assistant', content: prepared.greeting }]);
+      },
+      onResumed: (prepared) => {
+        setMessages(prepared.messages);
+        setPhase(prepared.session.currentPhase || 1);
+        setBadges([]);
+        setTurnText('');
+        setDraft(
+          localStorage.getItem(
+            `service-onboarding-draft:${prepared.session.sessionId}`,
+          ) || '',
+        );
+      },
+      onSessionUpdated: (updated) => setPhase(updated.currentPhase || 1),
+      onInterruptedRefresh: (history) => {
+        setMessages((current) => {
+          const lastUser = [...current]
+            .reverse()
+            .find((entry) => entry.role === 'user');
+          if (!lastUser) return current;
+          const historyIndex = history
+            .map(
+              (entry) =>
+                entry.role === 'user' && entry.content === lastUser.content,
+            )
+            .lastIndexOf(true);
+          if (historyIndex < 0) return current;
+          const currentIndex = current.lastIndexOf(lastUser);
+          const existing = current.slice(currentIndex + 1);
+          const missing = history
+            .slice(historyIndex + 1)
+            .filter(
+              (entry) =>
+                entry.role === 'assistant' &&
+                !existing.some(
+                  (saved) =>
+                    saved.role === 'assistant' &&
+                    saved.content === entry.content,
+                ),
+            );
+          return [...current, ...missing];
+        });
+      },
+      onRuleAuthoringFinished: onAddBusinessRules,
+    },
+  );
+  const {
+    sessions,
+    session,
+    sessionId,
+    showSessionHistory,
+    busy,
+    complete,
+    error,
+    sessionError,
+    notice,
+    abandoningSession,
+    abandonmentName,
+    abandonmentError,
+    abandoning,
+    start,
+    resume,
+    refreshSessionState,
+    refreshSessionAfterTurn,
+    refreshInterruptedSession,
+    pause,
+    finishRuleAuthoring,
+    requestAbandon,
+    cancelAbandon,
+    setAbandonmentName,
+    confirmAbandon,
+    showNewSession,
+    releaseCompletedSession,
+    clearTurnErrors,
+    reportConnectionError,
+    reportSessionError,
+    retryHistory,
+  } = lifecycle;
   const streaming = useOnboardingConnection(
     sessionId,
     complete,
-    setError,
-    setSessionError,
+    reportConnectionError,
+    reportSessionError,
   );
   const entrySkill = session?.entrySkill || launch?.entrySkill || '';
   const storedContext = sessionId
@@ -126,8 +180,7 @@ export default function ServiceOnboarding({
     isStorage,
     {
       onStart: () => {
-        setSessionError(null);
-        setError(null);
+        clearTurnErrors();
         setBadges([]);
         setTurnText('');
       },
@@ -142,17 +195,12 @@ export default function ServiceOnboarding({
         ]);
       },
       onPhase: (id) => {
-        void getOnboardingSession(id)
-          .then((updated) => {
-            setSession(updated);
-            setPhase(updated.currentPhase || 1);
-          })
-          .catch(() => undefined);
+        void refreshSessionState(id);
       },
       onRefresh: (id, incomplete) => {
         void refreshSessionAfterTurn(id, incomplete);
       },
-      onError: setSessionError,
+      onError: reportSessionError,
     },
   );
 
@@ -177,192 +225,6 @@ export default function ServiceOnboarding({
       transcript.scrollTop = transcript.scrollHeight;
   }, [messages, sending]);
 
-  useEffect(() => {
-    if (session || !showSessionHistory) return;
-    let active = true;
-    setBusy(true);
-    void listOnboardingSessions()
-      .then(async (result) => {
-        const sets = await listServiceChangeSets().catch(() => null);
-        const hydrated = await Promise.all(
-          result.map(async (item) => {
-            const matches =
-              sets?.filter(
-                (set) =>
-                  set.sessionId === item.sessionId &&
-                  set.status !== 'DISCARDED',
-              ) || [];
-            const savedTitle = sessionStorage
-              .getItem(sessionTitleStorageKey(item.sessionId))
-              ?.trim();
-            const apiTitle = item.title?.trim();
-            const isGenericTitle = (title?: string | null) =>
-              !title || /^Onboarding session [0-9a-f-]{36}$/i.test(title);
-            if (matches.length !== 1)
-              return {
-                ...item,
-                ...(!isGenericTitle(apiTitle) || savedTitle
-                  ? {
-                      setTitle: !isGenericTitle(apiTitle)
-                        ? apiTitle
-                        : savedTitle,
-                    }
-                  : {}),
-                setUnavailable: sets === null || matches.length > 1,
-              };
-            const linked = matches[0];
-            try {
-              const details = await getServiceChangeSet(
-                linked.serviceChangeSetId,
-              );
-              const resourceTypes = details.data.items
-                ?.filter(
-                  (entry) =>
-                    entry.type === 'RESOURCE_CONFIG' &&
-                    entry.action !== 'DELETE',
-                )
-                .map((entry) => entry.key);
-              return {
-                ...item,
-                serviceChangeSetId: linked.serviceChangeSetId,
-                setTitle: !isGenericTitle(apiTitle)
-                  ? apiTitle
-                  : !isGenericTitle(linked.title)
-                    ? linked.title
-                    : savedTitle ||
-                      (item.entityName
-                        ? `${item.entityName} Onboarding Set`
-                        : 'Onboarding set'),
-                resourceTypes,
-              };
-            } catch {
-              return {
-                ...item,
-                serviceChangeSetId: linked.serviceChangeSetId,
-                setUnavailable: true,
-              };
-            }
-          }),
-        );
-        if (active) {
-          setSessions(hydrated);
-          setError(null);
-        }
-      })
-      .catch((failure: unknown) => {
-        if (active)
-          setError(
-            failure instanceof Error
-              ? failure.message
-              : 'Unable to load onboarding sessions.',
-          );
-      })
-      .finally(() => {
-        if (active) setBusy(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [session, attempt, showSessionHistory]);
-
-  const start = async (): Promise<string | null> => {
-    setBusy(true);
-    setError(null);
-    try {
-      const prepared = await startOnboardingSession(launch);
-      setSession(prepared.session);
-      setShowSessionHistory(false);
-      setMessages([]);
-      setPhase(prepared.phase);
-      setComplete(false);
-      setSessionError(null);
-      setBadges([]);
-      setTurnText('');
-      setMessages([
-        {
-          role: 'assistant',
-          content: prepared.greeting,
-        },
-      ]);
-      return prepared.session.sessionId;
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Unable to create onboarding session.',
-      );
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!startImmediately || autoStartRequested.current) return;
-    autoStartRequested.current = true;
-    void start();
-  }, [startImmediately]);
-
-  const resume = async (id: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const prepared = await resumeOnboardingSession(id);
-      setSession(prepared.session);
-      setShowSessionHistory(false);
-      setMessages(prepared.messages);
-      setPhase(prepared.session.currentPhase || 1);
-      setComplete(prepared.session.status === 'COMPLETED');
-      setBadges([]);
-      setTurnText('');
-      setSessionError(null);
-      setLastDraft(id);
-    } catch (failure) {
-      if (
-        failure instanceof Error &&
-        /404|no longer available/i.test(failure.message)
-      )
-        setError('This session is no longer available.');
-      else
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Unable to resume session.',
-        );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const setLastDraft = (id: string) => {
-    setDraft(localStorage.getItem(`service-onboarding-draft:${id}`) || '');
-  };
-
-  useEffect(() => {
-    if (!initialSessionId || autoStartRequested.current) return;
-    autoStartRequested.current = true;
-    void resume(initialSessionId);
-  }, [initialSessionId]);
-
-  const refreshSessionAfterTurn = async (
-    targetSessionId = sessionId,
-    incomplete = false,
-  ) => {
-    if (!targetSessionId) return;
-    try {
-      const refreshed = await getOnboardingSession(targetSessionId);
-      setSession(refreshed);
-      setPhase(refreshed.currentPhase || 1);
-      setComplete(refreshed.status === 'COMPLETED');
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? `${incomplete ? 'The turn ended' : 'Message completed'}, but session state could not be refreshed: ${failure.message}`
-          : `${incomplete ? 'The turn ended' : 'Message completed'}, but session state could not be refreshed.`,
-      );
-    }
-  };
-
   const send = async (event: React.FormEvent) => {
     event.preventDefault();
     const content = draft.trim();
@@ -373,137 +235,6 @@ export default function ServiceOnboarding({
     localStorage.removeItem(`service-onboarding-draft:${activeSessionId}`);
     setMessages((current) => [...current, { role: 'user', content }]);
     await streamTurn(content, activeSessionId);
-  };
-
-  const refreshInterruptedTurn = async () => {
-    if (!sessionId) return;
-    setBusy(true);
-    try {
-      const refreshed = await getOnboardingSession(sessionId);
-      const history = conversationMessages(refreshed);
-      setSession(refreshed);
-      setPhase(refreshed.currentPhase || 1);
-      setComplete(refreshed.status === 'COMPLETED');
-      setMessages((current) => {
-        const lastUser = [...current]
-          .reverse()
-          .find((entry) => entry.role === 'user');
-        if (!lastUser) return current;
-        const historyIndex = history
-          .map(
-            (entry) =>
-              entry.role === 'user' && entry.content === lastUser.content,
-          )
-          .lastIndexOf(true);
-        if (historyIndex < 0) return current;
-        const currentIndex = current.lastIndexOf(lastUser);
-        const existing = current.slice(currentIndex + 1);
-        const missing = history
-          .slice(historyIndex + 1)
-          .filter(
-            (entry) =>
-              entry.role === 'assistant' &&
-              !existing.some(
-                (saved) =>
-                  saved.role === 'assistant' && saved.content === entry.content,
-              ),
-          );
-        return [...current, ...missing];
-      });
-      setSessionError(
-        'Session refreshed. The server may still be working; check the conversation and onboarding set before sending another request.',
-      );
-    } catch (failure) {
-      setSessionError(
-        `Unable to refresh the session: ${failure instanceof Error ? failure.message : 'Request failed.'} The server may still be working.`,
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const pause = async () => {
-    if (!sessionId) return;
-    setBusy(true);
-    try {
-      await pauseOnboardingSession(sessionId);
-      sessionStorage.removeItem('service-onboarding-session');
-      setSession(null);
-      setShowSessionHistory(true);
-      setComplete(false);
-      setNotice('Session paused. Resume any time from My Sessions.');
-      setAttempt((value) => value + 1);
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Unable to pause this session.',
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const finishRuleAuthoring = async () => {
-    if (!sessionId) return;
-    setBusy(true);
-    try {
-      await pauseOnboardingSession(sessionId);
-      sessionStorage.removeItem('service-onboarding-session');
-      sessionStorage.removeItem(`service-onboarding-context:${sessionId}`);
-      onAddBusinessRules(session?.entityName || launch?.entityName || '');
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Unable to finish this rule-authoring session.',
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const requestAbandon = (item: OnboardingSessionSummary) => {
-    setAbandoningSession(item);
-    setAbandonmentName('');
-    setAbandonmentError(null);
-  };
-
-  const abandon = async () => {
-    if (!abandoningSession) return;
-    const targetName =
-      abandoningSession.entityName?.trim() || abandoningSession.sessionId;
-    if (
-      abandonmentName.trim().toLocaleLowerCase() !==
-      targetName.toLocaleLowerCase()
-    )
-      return;
-    setAbandoning(true);
-    setAbandonmentError(null);
-    try {
-      await abandonOnboardingSession(abandoningSession.sessionId);
-      sessionStorage.removeItem(
-        sessionTitleStorageKey(abandoningSession.sessionId),
-      );
-      sessionStorage.removeItem(
-        `service-onboarding-context:${abandoningSession.sessionId}`,
-      );
-      if (
-        sessionStorage.getItem('service-onboarding-session') ===
-        abandoningSession.sessionId
-      )
-        sessionStorage.removeItem('service-onboarding-session');
-      setAbandoningSession(null);
-      setAttempt((value) => value + 1);
-    } catch (failure) {
-      setAbandonmentError(
-        failure instanceof Error
-          ? failure.message
-          : 'Unable to abandon session.',
-      );
-    } finally {
-      setAbandoning(false);
-    }
   };
 
   if (session || !showSessionHistory) {
@@ -658,7 +389,7 @@ export default function ServiceOnboarding({
             <button
               type="button"
               disabled={sending || busy}
-              onClick={() => void refreshInterruptedTurn()}
+              onClick={() => void refreshInterruptedSession()}
               className="ml-2 underline"
             >
               Refresh session
@@ -725,18 +456,18 @@ export default function ServiceOnboarding({
             alreadyCurrent={badges.includes('✓ Already up to date')}
             changes={completionList}
             onAction={(intent) => {
-              sessionStorage.removeItem('service-onboarding-session');
-              if (!isStorage && !isReconcile) setSession(null);
+              const showHistory =
+                intent !== 'back-to-storage' &&
+                intent !== 'view-asset' &&
+                intent !== 'start-update' &&
+                intent !== 'add-rules';
+              releaseCompletedSession(!isStorage && !isReconcile, showHistory);
               if (intent === 'back-to-storage')
                 onBackToAsset(resourceType, 'storage');
               else if (intent === 'view-asset') onViewAsset(resourceType);
               else if (intent === 'start-update')
                 onStartAnotherUpdate(resourceType);
               else if (intent === 'add-rules') onAddBusinessRules(resourceType);
-              else {
-                setShowSessionHistory(true);
-                setAttempt((value) => value + 1);
-              }
             }}
           />
         ) : (
@@ -782,11 +513,9 @@ export default function ServiceOnboarding({
             type="button"
             disabled={busy}
             onClick={() => {
-              setShowSessionHistory(false);
+              showNewSession();
               setMessages([]);
               setDraft('');
-              setError(null);
-              setNotice(null);
             }}
             className="rounded bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
@@ -802,7 +531,7 @@ export default function ServiceOnboarding({
           {error}{' '}
           <button
             type="button"
-            onClick={() => setAttempt((value) => value + 1)}
+            onClick={retryHistory}
             className="underline"
           >
             Retry
@@ -834,7 +563,7 @@ export default function ServiceOnboarding({
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !abandoning)
-              setAbandoningSession(null);
+              cancelAbandon();
           }}
         >
           <section
@@ -854,7 +583,7 @@ export default function ServiceOnboarding({
                 type="button"
                 aria-label="Close confirmation"
                 disabled={abandoning}
-                onClick={() => setAbandoningSession(null)}
+                onClick={cancelAbandon}
                 className="rounded-md p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-50"
               >
                 ×
@@ -909,7 +638,7 @@ export default function ServiceOnboarding({
                   type="button"
                   autoFocus
                   disabled={abandoning}
-                  onClick={() => setAbandoningSession(null)}
+                  onClick={cancelAbandon}
                   className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
                   Cancel
@@ -924,7 +653,7 @@ export default function ServiceOnboarding({
                         abandoningSession.sessionId
                       ).toLocaleLowerCase()
                   }
-                  onClick={() => void abandon()}
+                  onClick={() => void confirmAbandon()}
                   className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {abandoning ? 'Abandoning...' : 'Yes, abandon this session'}

@@ -31,7 +31,10 @@ vi.mock('../../services/fhir/client', () => ({
   fhirApi: { util: { invalidateTags: vi.fn() } },
 }));
 vi.mock('../../hooks/useSSESubscription', () => ({
-  useSSESubscription: vi.fn(),
+  useSSESubscription: vi.fn(() => ({
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  })),
 }));
 vi.mock('../common/AgentResponseFormatter', () => ({ default: () => null }));
 vi.mock('../../services/auth/oidc', () => ({
