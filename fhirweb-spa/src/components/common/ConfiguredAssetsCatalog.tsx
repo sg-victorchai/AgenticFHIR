@@ -1,11 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  assignConfiguredAssetWorkflow,
   ConfiguredAsset,
-  findWorkflowDefinition,
-  listWorkflowDefinitions,
-  removeConfiguredAssetWorkflow,
-  WorkflowDefinition,
   WorkflowMutation,
 } from '../../services/configuredAssetsService';
 import BusinessRuleManager from './BusinessRuleManager';
@@ -22,6 +17,7 @@ import ConfiguredAssetsList from '../service-builder/ConfiguredAssetsList';
 import ServiceDetailSummary from '../service-builder/ServiceDetailSummary';
 import ConfiguredAssetsToolbar from '../service-builder/ConfiguredAssetsToolbar';
 import WorkflowAssignmentDialog from '../service-builder/WorkflowAssignmentDialog';
+import { useWorkflowAssignment } from '../service-builder/useWorkflowAssignment';
 import AssignedWorkflowSummary from '../service-builder/AssignedWorkflowSummary';
 import { useConfiguredAssetCatalogData } from '../../hooks/useConfiguredAssetCatalogData';
 import {
@@ -127,21 +123,6 @@ export default function ConfiguredAssetsCatalog({
   const [selected, setSelected] = useState<string | null>(null);
   const [workflowDetailsOpen, setWorkflowDetailsOpen] = useState(false);
   const [workflowDialogOpen, setWorkflowDialogOpen] = useState(false);
-  const [workflowIdentifier, setWorkflowIdentifier] = useState('');
-  const [workflowSuggestions, setWorkflowSuggestions] = useState<
-    WorkflowDefinition[]
-  >([]);
-  const [workflowSuggestionsLoading, setWorkflowSuggestionsLoading] =
-    useState(false);
-  const [workflowVerified, setWorkflowVerified] =
-    useState<WorkflowDefinition | null>(null);
-  const [workflowDialogError, setWorkflowDialogError] = useState<string | null>(
-    null,
-  );
-  const [workflowActionError, setWorkflowActionError] = useState<string | null>(
-    null,
-  );
-  const [workflowSaving, setWorkflowSaving] = useState(false);
   const [openAddRuleOnRulesView, setOpenAddRuleOnRulesView] = useState(false);
   const [view, setView] = useState<
     | 'detail'
@@ -264,6 +245,14 @@ export default function ConfiguredAssetsCatalog({
     rules.find(
       (rule) => rule.pluginId === 'workflow-bootstrap' && rule.enabled,
     );
+  const workflowAssignment = useWorkflowAssignment({
+    resourceType: selected,
+    workflowName: detail?.workflowName,
+    changeSetId,
+    platformAssigned: activeWorkflowRule?.authoringSource === 'platform',
+    onClose: () => setWorkflowDialogOpen(false),
+    onRefresh: () => setAttempt((value) => value + 1),
+  });
   const stages = workflowBootstrap?.properties?.['conditional-initial-stages'];
   const resourceArticle =
     detail && /^[aeiou]/i.test(detail.resourceType) ? 'an' : 'a';
@@ -287,118 +276,8 @@ export default function ConfiguredAssetsCatalog({
   const transitionCount = workflowTransitionCount(workflowStages);
 
   const openWorkflowDialog = () => {
-    setWorkflowIdentifier(detail?.workflowName || '');
-    setWorkflowVerified(null);
-    setWorkflowDialogError(null);
+    workflowAssignment.open(detail?.workflowName || '');
     setWorkflowDialogOpen(true);
-    setWorkflowSuggestionsLoading(true);
-    void listWorkflowDefinitions()
-      .then(
-        (bundle) => {
-          setWorkflowSuggestions(
-            (bundle.entry || [])
-              .map((entry) => entry.resource)
-              .filter((resource): resource is WorkflowDefinition =>
-                Boolean(resource),
-              ),
-          );
-        },
-        () => setWorkflowSuggestions([]),
-      )
-      .finally(() => setWorkflowSuggestionsLoading(false));
-  };
-
-  const verifyWorkflowIdentifier = async () => {
-    const value = workflowIdentifier.trim();
-    if (!value) {
-      setWorkflowDialogError('WorkflowDefinition identifier is required.');
-      setWorkflowVerified(null);
-      return;
-    }
-    setWorkflowDialogError(null);
-    setWorkflowVerified(null);
-    try {
-      const bundle = await findWorkflowDefinition(value);
-      const match = (bundle.entry || [])
-        .map((entry) => entry.resource)
-        .find((candidate) =>
-          candidate?.identifier?.some(
-            (identifier) => identifier.value === value,
-          ),
-        );
-      if (!match) {
-        setWorkflowDialogError(
-          `No WorkflowDefinition was found for identifier “${value}”.`,
-        );
-        return;
-      }
-      setWorkflowVerified(match);
-    } catch (failure) {
-      setWorkflowDialogError(
-        failure instanceof Error
-          ? failure.message
-          : 'Unable to verify this workflow identifier.',
-      );
-    }
-  };
-
-  const saveWorkflowAssignment = async () => {
-    if (!selected || !workflowVerified) return;
-    setWorkflowSaving(true);
-    setWorkflowDialogError(null);
-    try {
-      if (!changeSetId)
-        throw new Error(
-          'Choose an onboarding set before assigning a workflow.',
-        );
-      await assignConfiguredAssetWorkflow(
-        selected,
-        workflowIdentifier.trim(),
-        changeSetId,
-      );
-      setWorkflowDialogOpen(false);
-      setWorkflowActionError(null);
-      setAttempt((value) => value + 1);
-    } catch (failure) {
-      setWorkflowDialogError(
-        failure instanceof Error
-          ? failure.message
-          : 'Unable to assign this workflow.',
-      );
-    } finally {
-      setWorkflowSaving(false);
-    }
-  };
-
-  const removeWorkflowAssignment = async () => {
-    if (
-      !selected ||
-      !detail?.workflowName ||
-      activeWorkflowRule?.authoringSource === 'platform'
-    )
-      return;
-    if (
-      !window.confirm(
-        `Remove the workflow assignment for ${selected}? The WorkflowDefinition itself will not be deleted.`,
-      )
-    )
-      return;
-    setWorkflowSaving(true);
-    setWorkflowDialogError(null);
-    try {
-      if (!changeSetId)
-        throw new Error('Choose an onboarding set before removing a workflow.');
-      await removeConfiguredAssetWorkflow(selected, changeSetId);
-      setAttempt((value) => value + 1);
-    } catch (failure) {
-      setWorkflowActionError(
-        failure instanceof Error
-          ? failure.message
-          : 'Unable to remove this workflow assignment.',
-      );
-    } finally {
-      setWorkflowSaving(false);
-    }
   };
 
   const launchOnboarding = (
@@ -805,13 +684,13 @@ export default function ConfiguredAssetsCatalog({
                 canManage={canManage}
                 canRemove={
                   activeWorkflowRule?.authoringSource !== 'platform' &&
-                  !workflowSaving
+                  !workflowAssignment.saving
                 }
                 onCommand={(command) => {
                   if (command === 'toggle-definition')
                     setWorkflowDetailsOpen((open) => !open);
                   else if (command === 'change') openWorkflowDialog();
-                  else void removeWorkflowAssignment();
+                  else void workflowAssignment.remove();
                 }}
               />
             )}
@@ -1123,30 +1002,27 @@ export default function ConfiguredAssetsCatalog({
               </div>
             )}
           </section>
-          {workflowActionError && (
+          {workflowAssignment.actionError && (
             <p role="alert" className="mt-2 text-sm text-rose-700">
-              {workflowActionError}
+              {workflowAssignment.actionError}
             </p>
           )}
           {workflowDialogOpen && selected && (
             <WorkflowAssignmentDialog
               resourceType={selected}
               assigned={!!detail.workflowName}
-              identifier={workflowIdentifier}
-              suggestions={workflowSuggestions}
-              loadingSuggestions={workflowSuggestionsLoading}
-              verified={workflowVerified}
-              error={workflowDialogError}
-              saving={workflowSaving}
-              onIdentifier={(identifier) => {
-                setWorkflowIdentifier(identifier);
-                setWorkflowVerified(null);
-                setWorkflowDialogError(null);
-              }}
+              identifier={workflowAssignment.identifier}
+              suggestions={workflowAssignment.suggestions}
+              loadingSuggestions={workflowAssignment.loadingSuggestions}
+              verified={workflowAssignment.verified}
+              error={workflowAssignment.dialogError}
+              saving={workflowAssignment.saving}
+              onIdentifier={workflowAssignment.setIdentifier}
               onCommand={(command) => {
-                if (command === 'close') setWorkflowDialogOpen(false);
-                else if (command === 'verify') void verifyWorkflowIdentifier();
-                else void saveWorkflowAssignment();
+                if (command === 'close') workflowAssignment.close();
+                else if (command === 'verify')
+                  void workflowAssignment.verify();
+                else void workflowAssignment.save();
               }}
             />
           )}

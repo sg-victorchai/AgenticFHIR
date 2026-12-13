@@ -3,18 +3,18 @@ import {
   AgentResponse,
   GroundingEvidence,
   ReasoningTraceStep,
-  ResponseType,
   RiskFlag,
 } from '../../types/agent';
 import { useLazyGetResourceByIdQuery } from '../../services/fhir/client';
 import { useAgentResponseResourceLink } from '../../hooks/useAgentResponseResourceLink';
-import { MarkdownMessageContent } from './AgentResponseMarkdown';
+import { AgentResponseContent } from './AgentResponseContent';
 import { ResourceRecordDialog, type ResourceActions } from './ResourceRecordDialog';
 import { ResourceSummaryDialog } from './ResourceSummaryDialog';
 
 export { MarkdownMessageContent } from './AgentResponseMarkdown';
 export { ResourceSummaryContent } from './ResourceSummaryDialog';
 export type { ResourceActions } from './ResourceRecordDialog';
+export { detectResponseType } from './AgentResponseContent';
 
 interface AgentResponseFormatterProps {
   response: AgentResponse;
@@ -39,47 +39,20 @@ export const AgentResponseFormatter: React.FC<AgentResponseFormatterProps> = ({
   compact = false,
   resourceActions,
 }) => {
-  const responseType = detectResponseType(response.text);
   const {
     linkedResource,
     openLinkedResource,
     closeLinkedResource,
   } = useAgentResponseResourceLink();
 
-  const renderResponseContent = () => {
-    switch (responseType) {
-      case 'json':
-        return <JsonResponseRenderer text={response.text} />;
-
-      case 'markdown':
-        return (
-          <MarkdownResponseRenderer
-            text={response.text}
-            onResourceLink={openLinkedResource}
-          />
-        );
-
-      case 'table':
-        return <TableResponseRenderer text={response.text} />;
-
-      case 'error':
-        return (
-          <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">
-            {response.text}
-          </div>
-        );
-
-      case 'text':
-      default:
-        return <PlainTextResponseRenderer text={response.text} />;
-    }
-  };
-
   return (
     <div className="space-y-3">
       {/* Main response content */}
       <div className="bg-white border border-gray-200 rounded-lg p-4">
-        {renderResponseContent()}
+        <AgentResponseContent
+          text={response.text}
+          onResourceLink={openLinkedResource}
+        />
       </div>
 
       {linkedResource && (
@@ -231,168 +204,6 @@ const ReasoningTraceRenderer: React.FC<{ steps: ReasoningTraceStep[] }> = ({
       ))}
     </ol>
   </details>
-);
-
-/**
- * Detect response type by analyzing content structure
- */
-function detectResponseType(text: string): ResponseType {
-  if (!text) return 'text';
-
-  const trimmed = text.trim();
-
-  // Detect JSON
-  if (
-    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-    (trimmed.startsWith('[') && trimmed.endsWith(']'))
-  ) {
-    try {
-      JSON.parse(trimmed);
-      return 'json';
-    } catch {
-      // Not valid JSON
-    }
-  }
-
-  // Detect markdown (headers, bold/italic, lists)
-  if (/^#+\s|__|\*\*|\*|^\-\s|^\d+\./m.test(trimmed)) {
-    return 'markdown';
-  }
-
-  // Detect table-like content (pipes, dashes)
-  if (/^\|.*\|$/m.test(trimmed)) {
-    return 'table';
-  }
-
-  // Detect error patterns
-  if (/^(error|error:|failed|exception)/i.test(trimmed)) {
-    return 'error';
-  }
-
-  return 'text';
-}
-
-/**
- * Plain text renderer
- */
-const PlainTextResponseRenderer: React.FC<{ text: string }> = ({ text }) => (
-  <p className="text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">
-    {text}
-  </p>
-);
-
-/**
- * JSON renderer - detects structure and renders as table, key-value pairs, or formatted JSON
- */
-const JsonResponseRenderer: React.FC<{ text: string }> = ({ text }) => {
-  try {
-    const data = JSON.parse(text);
-
-    // Array of objects → render as table
-    if (Array.isArray(data) && data.length > 0 && typeof data[0] === 'object') {
-      return <JsonTableRenderer data={data} />;
-    }
-
-    // Object → render as key-value pairs
-    if (typeof data === 'object' && !Array.isArray(data)) {
-      return <JsonObjectRenderer data={data} />;
-    }
-
-    // Fallback: render as formatted JSON
-    return (
-      <pre className="text-xs bg-gray-50 border border-gray-200 rounded p-2 overflow-auto">
-        {JSON.stringify(data, null, 2)}
-      </pre>
-    );
-  } catch {
-    // If parsing fails, treat as text
-    return <PlainTextResponseRenderer text={text} />;
-  }
-};
-
-/**
- * JSON table renderer
- */
-const JsonTableRenderer: React.FC<{ data: any[] }> = ({ data }) => {
-  if (!data.length) return <p className="text-xs text-gray-500">Empty data</p>;
-
-  const columns = Object.keys(data[0]);
-
-  return (
-    <div className="overflow-x-auto">
-      <table className="min-w-full text-xs border border-gray-200">
-        <thead className="bg-gray-100 border-b border-gray-200">
-          <tr>
-            {columns.map((col) => (
-              <th
-                key={col}
-                className="px-3 py-2 text-left font-medium text-gray-700"
-              >
-                {col}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((row, rowIdx) => (
-            <tr
-              key={rowIdx}
-              className={rowIdx % 2 === 0 ? 'bg-white' : 'bg-gray-50'}
-            >
-              {columns.map((col) => (
-                <td
-                  key={`${rowIdx}-${col}`}
-                  className="px-3 py-2 text-gray-700"
-                >
-                  {String(row[col] ?? '—')}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-};
-
-/**
- * JSON object renderer - displays as key-value pairs
- */
-const JsonObjectRenderer: React.FC<{ data: Record<string, any> }> = ({
-  data,
-}) => (
-  <div className="space-y-2">
-    {Object.entries(data).map(([key, value]) => (
-      <div key={key} className="flex gap-2">
-        <span className="font-medium text-gray-700 min-w-[130px]">{key}:</span>
-        <span className="text-gray-800">
-          {typeof value === 'object'
-            ? JSON.stringify(value)
-            : String(value ?? '—')}
-        </span>
-      </div>
-    ))}
-  </div>
-);
-
-const MarkdownResponseRenderer: React.FC<{
-  text: string;
-  onResourceLink: (resourceType: string, resourceId: string) => void;
-}> = ({ text, onResourceLink }) => (
-  <div className="prose prose-sm max-w-none">
-    <MarkdownMessageContent text={text} onResourceLink={onResourceLink} />
-  </div>
-);
-
-/**
- * Table renderer for table-formatted content
- */
-const TableResponseRenderer: React.FC<{ text: string }> = ({ text }) => (
-  <div className="overflow-x-auto">
-    <pre className="text-xs bg-gray-50 border border-gray-200 rounded p-2">
-      {text}
-    </pre>
-  </div>
 );
 
 /**

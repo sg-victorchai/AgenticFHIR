@@ -2,10 +2,13 @@ import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { useDispatch } from 'react-redux';
 import { AgentConversationTranscript } from './AgentConversationTranscript';
 import {
+  AgentInterventionPanel,
+  type AgentInterventionPanelIntervention,
+} from './AgentInterventionPanel';
+import {
   ConversationMessage,
   AgentEndpointConfig,
   MissionExecutionResult,
-  ProposedPlanStep,
 } from '../../types/agent';
 import {
   parseAgentResponse,
@@ -49,14 +52,6 @@ interface AgentConversationModalProps {
   mode?: 'modal' | 'panel';
 }
 
-interface PendingIntervention {
-  id: string;
-  missionId: string;
-  question?: string;
-  options: string[];
-  steps: ProposedPlanStep[];
-}
-
 const DECISION_LABELS: Record<string, string> = {
   approve: 'Approve & save',
   'request-changes': 'Request changes',
@@ -85,7 +80,7 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   const [hitlReason, setHitlReason] = useState<string | null>(null);
   const [currentMissionId, setCurrentMissionId] = useState<string | null>(null);
   const [pendingIntervention, setPendingIntervention] =
-    useState<PendingIntervention | null>(null);
+    useState<AgentInterventionPanelIntervention | null>(null);
   const [interventionNotes, setInterventionNotes] = useState('');
   const isClinician = agentConfig.audience === 'clinician';
   // Scopes backend conversation memory to this widget session.
@@ -251,7 +246,7 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
 
   const loadPendingIntervention = async (
     missionId: string,
-  ): Promise<PendingIntervention | null> => {
+  ): Promise<AgentInterventionPanelIntervention | null> => {
     const headers = await buildAgentHeaders();
     const response = await fetchWithTimeout(
       agentApiUrl(
@@ -281,10 +276,12 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
 
   const resolveMissionIntervention = async (
     mission: MissionExecutionResult,
-  ): Promise<MissionInterventionResolution<PendingIntervention>> => {
+  ): Promise<
+    MissionInterventionResolution<AgentInterventionPanelIntervention>
+  > => {
     if (!isClinician) return { outcome: 'suspend' };
 
-    let intervention: PendingIntervention | null;
+    let intervention: AgentInterventionPanelIntervention | null;
     try {
       intervention = await loadPendingIntervention(mission.missionId);
     } catch {
@@ -331,7 +328,9 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
         break;
       case 'intervention':
         if (isClinician) {
-          setPendingIntervention(event.value as PendingIntervention);
+          setPendingIntervention(
+            event.value as AgentInterventionPanelIntervention,
+          );
         } else {
           // HITL suspends patient assessment until a human review is complete.
           setHitlReason(
@@ -352,7 +351,7 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     }
   };
 
-  const missionLifecycle = useAgentMissionLifecycle<PendingIntervention>({
+  const missionLifecycle = useAgentMissionLifecycle<AgentInterventionPanelIntervention>({
     enabled: isOpen,
     missionTimeoutMs: agentConfig.missionTimeoutMs,
     submitMission: submitMissionRequest,
@@ -502,86 +501,20 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
           </div>
         )}
 
-        {hitlReason && (
-          <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
-            <div className="flex gap-2">
-              <div className="text-amber-600 mt-0.5">⏳</div>
-              <div className="flex-1">
-                <p className="text-sm font-medium text-amber-900">
-                  Assessment Under Review
-                </p>
-                <p className="text-sm text-amber-800 mt-1">
-                  Your assessment needs a quick human review before it can be
-                  shared.
-                </p>
-                {hitlReason !== 'Assessment under review' && (
-                  <p className="text-xs text-amber-700 mt-2 italic">
-                    Reason: {hitlReason}
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        <AgentInterventionPanel
+          isClinician={isClinician}
+          intervention={pendingIntervention}
+          hitlReason={hitlReason}
+          notes={interventionNotes}
+          isBusy={interventionDecision.isSubmitting}
+          onNotesChange={setInterventionNotes}
+          onDecision={(decision) => void submitInterventionDecision(decision)}
+        />
 
         {currentMissionId && (
           <p className="text-xs text-gray-400">
             Mission ID: {currentMissionId}
           </p>
-        )}
-
-        {isClinician && pendingIntervention && (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3">
-            <p className="text-sm font-semibold text-amber-900">
-              Approval required before saving to the patient record
-            </p>
-            {pendingIntervention.question && (
-              <p className="mt-1 whitespace-pre-wrap text-sm text-amber-900">
-                {pendingIntervention.question}
-              </p>
-            )}
-            {pendingIntervention.steps.length > 0 && (
-              <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-800">
-                {pendingIntervention.steps.map((step, index) => (
-                  <li key={index}>
-                    {step.description || 'Proposed action'}
-                    {step.riskClass && (
-                      <span className="ml-2 rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
-                        {step.riskClass}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            )}
-            <textarea
-              value={interventionNotes}
-              onChange={(event) => setInterventionNotes(event.target.value)}
-              rows={2}
-              placeholder="Notes for the AI (required when requesting changes)"
-              className="mt-3 w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-            />
-            <div className="mt-2 flex flex-wrap gap-2">
-              {pendingIntervention.options.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  disabled={interventionDecision.isSubmitting}
-                  onClick={() => void submitInterventionDecision(option)}
-                  className={`rounded-md px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
-                    option === 'approve'
-                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                      : option === 'reject' || option === 'cancel'
-                        ? 'border border-red-200 bg-white text-red-700 hover:bg-red-50'
-                        : 'border border-amber-300 bg-white text-amber-900 hover:bg-amber-100'
-                  }`}
-                >
-                  {DECISION_LABELS[option] ||
-                    option.charAt(0).toUpperCase() + option.slice(1)}
-                </button>
-              ))}
-            </div>
-          </div>
         )}
 
         <div ref={messagesEndRef} />
