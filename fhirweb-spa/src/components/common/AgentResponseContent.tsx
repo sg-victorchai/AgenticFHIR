@@ -47,7 +47,9 @@ export const AgentResponseContent: React.FC<AgentResponseContentProps> = ({
     case 'json':
       return <JsonResponseRenderer text={text} />;
     case 'markdown':
-      return <MarkdownResponseRenderer text={text} onResourceLink={onResourceLink} />;
+      return (
+        <MarkdownResponseRenderer text={text} onResourceLink={onResourceLink} />
+      );
     case 'table':
       return <TableResponseRenderer text={text} />;
     case 'error':

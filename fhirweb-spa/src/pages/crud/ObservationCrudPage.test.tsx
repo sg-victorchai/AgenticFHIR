@@ -86,9 +86,7 @@ describe('ObservationCrudPage characterization', () => {
     fireEvent.change(screen.getByLabelText('Effective Date/Time *'), {
       target: { value: '2026-12-13T10:15' },
     });
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Create Observation' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Create Observation' }));
 
     await waitFor(() => expect(mocks.createResource).toHaveBeenCalledOnce());
     expect(mocks.createResource).toHaveBeenCalledWith({
@@ -174,9 +172,7 @@ describe('ObservationCrudPage characterization', () => {
     fireEvent.change(screen.getByLabelText('Value *'), {
       target: { value: '121' },
     });
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Update Observation' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Update Observation' }));
 
     await waitFor(() => expect(mocks.updateResource).toHaveBeenCalledOnce());
     expect(mocks.updateResource).toHaveBeenCalledWith({

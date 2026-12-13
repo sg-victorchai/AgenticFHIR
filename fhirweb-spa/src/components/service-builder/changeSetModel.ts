@@ -5,9 +5,7 @@ import type {
 
 export const humanizeResourceName = (name: string) =>
   name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
-export const storageBindingResource = (
-  item: ChangeSetItem,
-) =>
+export const storageBindingResource = (item: ChangeSetItem) =>
   item.type === 'STORAGE_BINDING' && item.action !== 'DELETE'
     ? item.key.match(/^(?:tenant:[^:]+|platform):([A-Za-z][A-Za-z0-9]*)$/)?.[1]
     : undefined;
@@ -35,11 +33,13 @@ export type LinkedJsonPart = string | { href: string; text: string };
 
 export const linkedJsonParts = (value: unknown): LinkedJsonPart[] => {
   const json = JSON.stringify(value, null, 2) ?? String(value);
-  return json.split(/(https?:\/\/[^\s"<>]+)/gi).map((part) =>
-    /^https?:\/\//i.test(part) && safeHttpUrl(part)
-      ? { href: part, text: part }
-      : part,
-  );
+  return json
+    .split(/(https?:\/\/[^\s"<>]+)/gi)
+    .map((part) =>
+      /^https?:\/\//i.test(part) && safeHttpUrl(part)
+        ? { href: part, text: part }
+        : part,
+    );
 };
 
 export const changeSetTitle = (

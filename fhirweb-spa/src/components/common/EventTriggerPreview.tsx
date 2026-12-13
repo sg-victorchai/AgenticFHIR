@@ -31,8 +31,8 @@ export default function EventTriggerPreview({
       <div>
         <h4 className="font-semibold">Try it · dry run</h4>
         <p className="text-xs text-slate-600">
-          Maps the sample resource only. This endpoint does not execute the
-          FHIR write.
+          Maps the sample resource only. This endpoint does not execute the FHIR
+          write.
         </p>
       </div>
       <label className="block text-sm">

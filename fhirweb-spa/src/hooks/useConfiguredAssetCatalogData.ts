@@ -99,7 +99,9 @@ export function useConfiguredAssetCatalogData(
       await disableConfiguredAsset(resourceType);
       setAssets((current) =>
         current.map((item) =>
-          item.resourceType === resourceType ? { ...item, enabled: false } : item,
+          item.resourceType === resourceType
+            ? { ...item, enabled: false }
+            : item,
         ),
       );
     } catch (failure) {

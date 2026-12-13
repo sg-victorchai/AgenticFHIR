@@ -10,7 +10,11 @@ const service = vi.hoisted(() => ({
     status: number;
     problems: Array<{ item?: string; path?: string; message: string }>;
 
-    constructor(message: string, status: number, problems: Array<{ item?: string; path?: string; message: string }> = []) {
+    constructor(
+      message: string,
+      status: number,
+      problems: Array<{ item?: string; path?: string; message: string }> = [],
+    ) {
       super(message);
       this.status = status;
       this.problems = problems;
@@ -19,7 +23,10 @@ const service = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/serviceChangeSetService', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../services/serviceChangeSetService')>();
+  const actual =
+    await importOriginal<
+      typeof import('../services/serviceChangeSetService')
+    >();
   return {
     ...actual,
     getServiceChangeSet: service.get,
@@ -46,7 +53,10 @@ function setup() {
     onRefresh: vi.fn(),
     onClearSelection: vi.fn(),
   };
-  return { callbacks, ...renderHook(() => useServiceChangeSetDiscard(callbacks)) };
+  return {
+    callbacks,
+    ...renderHook(() => useServiceChangeSetDiscard(callbacks)),
+  };
 }
 
 describe('useServiceChangeSetDiscard', () => {

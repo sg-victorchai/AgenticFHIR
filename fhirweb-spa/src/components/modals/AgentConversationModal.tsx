@@ -10,9 +10,7 @@ import {
   AgentEndpointConfig,
   MissionExecutionResult,
 } from '../../types/agent';
-import {
-  parseAgentResponse,
-} from '../../utils/agentResponseParser';
+import { parseAgentResponse } from '../../utils/agentResponseParser';
 import { fetchWithTimeout } from '../../utils/fetchWithTimeout';
 import {
   useAgentMissionLifecycle,
@@ -113,9 +111,11 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     onVoiceStart: () => setError(null),
   });
   const dispatch = useDispatch();
-  const { markApprovedWrite, refreshIfWritten } = useMissionRecordRefresh(() => {
-    dispatch(fhirApi.util.invalidateTags([...PATIENT_RECORD_TAGS]));
-  });
+  const { markApprovedWrite, refreshIfWritten } = useMissionRecordRefresh(
+    () => {
+      dispatch(fhirApi.util.invalidateTags([...PATIENT_RECORD_TAGS]));
+    },
+  );
   const [isDragging, setIsDragging] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -151,7 +151,8 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     element.style.height = `${overflowing ? maxHeight : element.scrollHeight}px`;
     element.style.overflowY = overflowing ? 'auto' : 'hidden';
     // Keep the newest dictated words in view once the box stops growing.
-    if (overflowing && speech.listening) element.scrollTop = element.scrollHeight;
+    if (overflowing && speech.listening)
+      element.scrollTop = element.scrollHeight;
   }, [input, speech.listening]);
 
   useEffect(() => {
@@ -295,7 +296,7 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
         ...intervention,
         steps: intervention.steps.length
           ? intervention.steps
-          : mission.outputs?.proposedPlan?.steps ?? [],
+          : (mission.outputs?.proposedPlan?.steps ?? []),
       },
     };
   };
@@ -318,7 +319,10 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
       case 'completed':
         refreshIfWritten(event.mission);
         if (event.mission.outputs?.response) {
-          addAgentMessage(event.mission.outputs.response, event.mission.outputs);
+          addAgentMessage(
+            event.mission.outputs.response,
+            event.mission.outputs,
+          );
         } else {
           addAgentMessage(
             'Mission completed, but no response body was returned.',
@@ -351,14 +355,15 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     }
   };
 
-  const missionLifecycle = useAgentMissionLifecycle<AgentInterventionPanelIntervention>({
-    enabled: isOpen,
-    missionTimeoutMs: agentConfig.missionTimeoutMs,
-    submitMission: submitMissionRequest,
-    fetchMissionStatus,
-    onAwaitingIntervention: resolveMissionIntervention,
-    onEvent: handleMissionLifecycleEvent,
-  });
+  const missionLifecycle =
+    useAgentMissionLifecycle<AgentInterventionPanelIntervention>({
+      enabled: isOpen,
+      missionTimeoutMs: agentConfig.missionTimeoutMs,
+      submitMission: submitMissionRequest,
+      fetchMissionStatus,
+      onAwaitingIntervention: resolveMissionIntervention,
+      onEvent: handleMissionLifecycleEvent,
+    });
 
   const interventionDecision = useInterventionDecision({
     intervention: pendingIntervention,
@@ -367,7 +372,8 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
       agentApiUrl(
         `/api/agent/AgentInterventionRequest/${encodeURIComponent(id)}`,
       ),
-    buildHeaders: () => buildAgentHeaders({ 'Content-Type': 'application/json' }),
+    buildHeaders: () =>
+      buildAgentHeaders({ 'Content-Type': 'application/json' }),
     onSuccess: ({ decision, notes, missionId }) => {
       setConversations((prev) => [
         ...prev,
@@ -543,8 +549,8 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
             disabled={
               loading ||
               !!pendingIntervention ||
-              speech.realtimeProvider &&
-              (speech.listening || speech.finalizing)
+              (speech.realtimeProvider &&
+                (speech.listening || speech.finalizing))
             }
             // min-h matches the stacked mic + Send buttons (2 × h-10 + gap-2).
             className="min-h-[5.5rem] flex-1 resize-none px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 text-sm"
@@ -593,7 +599,9 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
                       ? 'End voice mode'
                       : 'Start voice input'
                 }
-                aria-pressed={speech.realtimeProvider ? speech.listening : speech.voiceMode}
+                aria-pressed={
+                  speech.realtimeProvider ? speech.listening : speech.voiceMode
+                }
               >
                 {speech.connecting || speech.finalizing ? (
                   <svg

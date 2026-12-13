@@ -7,9 +7,7 @@ const intervention = {
   missionId: 'mission-1',
   question: 'Approve the proposed care plan?',
   options: ['approve', 'request-changes', 'reject'],
-  steps: [
-    { description: 'Schedule a follow-up', riskClass: 'LOW' },
-  ],
+  steps: [{ description: 'Schedule a follow-up', riskClass: 'LOW' }],
 };
 
 describe('AgentInterventionPanel', () => {
@@ -61,8 +59,11 @@ describe('AgentInterventionPanel', () => {
     );
 
     expect(
-      (screen.getByRole('button', { name: 'Approve & save' }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole('button', {
+          name: 'Approve & save',
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 
@@ -81,7 +82,9 @@ describe('AgentInterventionPanel', () => {
 
     expect(screen.getByText('Assessment Under Review')).toBeTruthy();
     expect(
-      screen.getByText('Your assessment needs a quick human review before it can be shared.'),
+      screen.getByText(
+        'Your assessment needs a quick human review before it can be shared.',
+      ),
     ).toBeTruthy();
     expect(screen.getByText('Reason: Needs clinician review')).toBeTruthy();
     expect(screen.queryByText('Approve the proposed care plan?')).toBeNull();

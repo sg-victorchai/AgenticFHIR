@@ -95,8 +95,8 @@ describe('patient search model', () => {
 
   it('returns an empty result for a missing or empty bundle', () => {
     expect(mapPatientBundleToResults()).toEqual([]);
-    expect(mapPatientBundleToResults({ resourceType: 'Bundle' } as any)).toEqual(
-      [],
-    );
+    expect(
+      mapPatientBundleToResults({ resourceType: 'Bundle' } as any),
+    ).toEqual([]);
   });
 });

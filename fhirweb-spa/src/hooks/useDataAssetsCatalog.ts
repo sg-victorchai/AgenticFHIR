@@ -13,9 +13,10 @@ export function useDataAssetsCatalog(selected: CapabilityResource | null) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [details, setDetails] = useState<DataAssetDetails | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
-  const [definitionUrls, setDefinitionUrls] = useState<
-    Record<string, string | undefined> | null
-  >(null);
+  const [definitionUrls, setDefinitionUrls] = useState<Record<
+    string,
+    string | undefined
+  > | null>(null);
 
   useEffect(() => {
     let active = true;

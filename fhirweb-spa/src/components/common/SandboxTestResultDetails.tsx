@@ -1,4 +1,7 @@
-import type { SandboxTestCase, runSandboxTests } from '../../services/serviceChangeSetService';
+import type {
+  SandboxTestCase,
+  runSandboxTests,
+} from '../../services/serviceChangeSetService';
 import SandboxTestCaseDetails from './SandboxTestCaseDetails';
 
 type SandboxTestRunResult = Awaited<

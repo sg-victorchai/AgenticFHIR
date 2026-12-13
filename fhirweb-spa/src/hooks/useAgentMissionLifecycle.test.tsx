@@ -62,7 +62,9 @@ describe('useAgentMissionLifecycle', () => {
         enabled: true,
         submitMission: vi.fn().mockResolvedValue(createMission('RUNNING')),
         fetchMissionStatus,
-        onAwaitingIntervention: vi.fn().mockResolvedValue({ outcome: 'continue' }),
+        onAwaitingIntervention: vi
+          .fn()
+          .mockResolvedValue({ outcome: 'continue' }),
         onEvent: (event) => events.push(event),
       }),
     );
@@ -92,7 +94,9 @@ describe('useAgentMissionLifecycle', () => {
         enabled: true,
         submitMission,
         fetchMissionStatus: vi.fn().mockResolvedValue(createMission('RUNNING')),
-        onAwaitingIntervention: vi.fn().mockResolvedValue({ outcome: 'continue' }),
+        onAwaitingIntervention: vi
+          .fn()
+          .mockResolvedValue({ outcome: 'continue' }),
         onEvent: (event) => events.push(event),
       }),
     );
@@ -130,7 +134,9 @@ describe('useAgentMissionLifecycle', () => {
         enabled: true,
         submitMission: vi.fn().mockResolvedValue(createMission('RUNNING')),
         fetchMissionStatus,
-        onAwaitingIntervention: vi.fn().mockResolvedValue({ outcome: 'continue' }),
+        onAwaitingIntervention: vi
+          .fn()
+          .mockResolvedValue({ outcome: 'continue' }),
         onEvent: (event) => events.push(event),
       }),
     );
@@ -151,7 +157,9 @@ describe('useAgentMissionLifecycle', () => {
         missionTimeoutMs: 1000,
         submitMission: vi.fn().mockResolvedValue(createMission('RUNNING')),
         fetchMissionStatus: vi.fn().mockResolvedValue(createMission('RUNNING')),
-        onAwaitingIntervention: vi.fn().mockResolvedValue({ outcome: 'continue' }),
+        onAwaitingIntervention: vi
+          .fn()
+          .mockResolvedValue({ outcome: 'continue' }),
         onEvent: (event) => events.push(event),
       }),
     );
@@ -163,9 +171,9 @@ describe('useAgentMissionLifecycle', () => {
   });
 
   it('keeps waiting when intervention is not ready and suspends once it is ready', async () => {
-    const fetchMissionStatus = vi.fn().mockResolvedValue(
-      createMission('AWAITING_INTERVENTION'),
-    );
+    const fetchMissionStatus = vi
+      .fn()
+      .mockResolvedValue(createMission('AWAITING_INTERVENTION'));
     const onAwaitingIntervention = vi
       .fn()
       .mockResolvedValueOnce({ outcome: 'continue' })
@@ -182,15 +190,21 @@ describe('useAgentMissionLifecycle', () => {
     );
 
     await act(async () => result.current.submit('review the patient'));
-    await waitFor(() => expect(onAwaitingIntervention).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(onAwaitingIntervention).toHaveBeenCalledTimes(1),
+    );
     act(emitMissionUpdate);
-    await waitFor(() => expect(onAwaitingIntervention).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(onAwaitingIntervention).toHaveBeenCalledTimes(2),
+    );
     act(emitMissionUpdate);
     await act(async () => Promise.resolve());
     expect(onAwaitingIntervention).toHaveBeenCalledTimes(2);
 
     await act(async () => result.current.watch('mission-1'));
-    await waitFor(() => expect(onAwaitingIntervention).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(onAwaitingIntervention).toHaveBeenCalledTimes(3),
+    );
     expect(eventsOfType(events, 'timeout')).toHaveLength(0);
   });
 
@@ -209,7 +223,9 @@ describe('useAgentMissionLifecycle', () => {
         enabled: true,
         submitMission: vi.fn().mockResolvedValue(createMission('RUNNING')),
         fetchMissionStatus,
-        onAwaitingIntervention: vi.fn().mockResolvedValue({ outcome: 'continue' }),
+        onAwaitingIntervention: vi
+          .fn()
+          .mockResolvedValue({ outcome: 'continue' }),
         onEvent: (event) => events.push(event),
       }),
     );

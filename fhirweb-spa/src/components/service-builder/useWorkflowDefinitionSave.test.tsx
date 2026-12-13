@@ -24,7 +24,9 @@ const workflow = (title: string): WorkflowObject => ({
   stage: [{ stageId: 'draft', label: 'Draft', stageExpression: '' }],
 });
 
-const options = (overrides: Partial<Parameters<typeof useWorkflowDefinitionSave>[0]> = {}) => ({
+const options = (
+  overrides: Partial<Parameters<typeof useWorkflowDefinitionSave>[0]> = {},
+) => ({
   changeSetId: 'set-1',
   workflowId: 'workflow-1',
   canEdit: true,
@@ -82,8 +84,9 @@ describe('useWorkflowDefinitionSave', () => {
     const original = workflow('Original');
     const edited = workflow('Updated');
     vi.mocked(saveWorkflowDefinition).mockResolvedValue({});
-    vi.mocked(readWorkflowDefinition)
-      .mockRejectedValueOnce(new Error('Unavailable'));
+    vi.mocked(readWorkflowDefinition).mockRejectedValueOnce(
+      new Error('Unavailable'),
+    );
     const config = options();
     const { result } = renderHook(() => useWorkflowDefinitionSave(config));
 

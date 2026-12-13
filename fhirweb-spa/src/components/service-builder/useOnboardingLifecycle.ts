@@ -28,7 +28,9 @@ type LifecycleEvents = {
   onStarted: (prepared: StartedSession) => void;
   onResumed: (prepared: ResumedSession) => void;
   onSessionUpdated: (session: OnboardingSessionSummary) => void;
-  onInterruptedRefresh: (history: ReturnType<typeof conversationMessages>) => void;
+  onInterruptedRefresh: (
+    history: ReturnType<typeof conversationMessages>,
+  ) => void;
   onRuleAuthoringFinished: (entityName: string) => void;
 };
 
@@ -40,7 +42,8 @@ export function useOnboardingLifecycle(
 ) {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [session, setSession] = useState<OnboardingSessionSummary | null>(null);
-  const [showSessionHistory, setShowSessionHistory] = useState(!startImmediately);
+  const [showSessionHistory, setShowSessionHistory] =
+    useState(!startImmediately);
   const [busy, setBusy] = useState(false);
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -202,13 +205,16 @@ export function useOnboardingLifecycle(
     latestEvents.current.onSessionUpdated(updated);
   }, []);
 
-  const refreshSessionState = useCallback(async (id: string) => {
-    try {
-      adoptSession(await getOnboardingSession(id));
-    } catch {
-      // Phase events are advisory; the turn's refresh reports actionable failures.
-    }
-  }, [adoptSession]);
+  const refreshSessionState = useCallback(
+    async (id: string) => {
+      try {
+        adoptSession(await getOnboardingSession(id));
+      } catch {
+        // Phase events are advisory; the turn's refresh reports actionable failures.
+      }
+    },
+    [adoptSession],
+  );
 
   const refreshSessionAfterTurn = useCallback(
     async (id: string | undefined, incomplete = false) => {

@@ -48,11 +48,7 @@ describe('SandboxTestResultDetails', () => {
 
   it('renders prior failures as historical evidence without current-run warnings', () => {
     render(
-      <SandboxTestResultDetails
-        test={test}
-        historical
-        onViewRun={vi.fn()}
-      />,
+      <SandboxTestResultDetails test={test} historical onViewRun={vi.fn()} />,
     );
 
     expect(
@@ -60,6 +56,8 @@ describe('SandboxTestResultDetails', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('note')).toBeNull();
     expect(screen.getByText('Previous automated output')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'View run details' })).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'View run details' }),
+    ).toBeVisible();
   });
 });

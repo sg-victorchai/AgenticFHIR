@@ -36,7 +36,9 @@ describe('ResourceSummaryDialog', () => {
     expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true');
     expect(screen.getByText('Patient/patient-1')).toBeVisible();
     expect(screen.getByText('Ada')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Close resource summary' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Close resource summary' }),
+    );
     expect(onClose).toHaveBeenCalledOnce();
   });
 });

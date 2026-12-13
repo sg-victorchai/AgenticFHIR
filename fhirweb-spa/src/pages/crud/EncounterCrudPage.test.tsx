@@ -42,7 +42,9 @@ beforeEach(() => {
   mocks.useParams.mockReturnValue({ id: 'patient-123' });
   mocks.useOutletContext.mockReturnValue({
     patient: {
-      name: [{ text: 'Ada L. (preferred)', given: ['Ada'], family: 'Lovelace' }],
+      name: [
+        { text: 'Ada L. (preferred)', given: ['Ada'], family: 'Lovelace' },
+      ],
     },
     patientId: 'patient-123',
   });
@@ -72,9 +74,7 @@ describe('EncounterCrudPage outlet context', () => {
     expect(
       screen.getByText('Creating new encounter for Ada L. (preferred)'),
     ).toBeVisible();
-    expect(screen.getByLabelText('Patient')).toHaveValue(
-      'Ada L. (preferred)',
-    );
+    expect(screen.getByLabelText('Patient')).toHaveValue('Ada L. (preferred)');
     expect(mocks.useGetResourceByIdQuery).toHaveBeenCalledWith(
       { resourceType: 'Encounter', id: '' },
       { skip: true },
@@ -85,7 +85,8 @@ describe('EncounterCrudPage outlet context', () => {
     render(<EncounterCrudPage />);
 
     screen.getByLabelText('Encounter Type');
-    const form = screen.getByRole('button', { name: 'Create Encounter' })
+    const form = screen
+      .getByRole('button', { name: 'Create Encounter' })
       .closest('form');
     expect(form).not.toBeNull();
     fireEvent.submit(form!);

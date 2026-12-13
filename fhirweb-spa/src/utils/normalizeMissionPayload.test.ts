@@ -32,7 +32,9 @@ describe('normalizeMissionPayload', () => {
       'x-execution-id': 'execution-1',
     });
 
-    expect(normalizeMissionPayload({ status: 'running' }, headers)).toMatchObject({
+    expect(
+      normalizeMissionPayload({ status: 'running' }, headers),
+    ).toMatchObject({
       missionId: expect.any(String),
       status: 'RUNNING',
     });

@@ -60,7 +60,9 @@ export default function useServiceChangeSetItemActions(callbacks: Callbacks) {
         callbacks.onRefresh();
       } else {
         callbacks.onError(
-          failure instanceof Error ? failure.message : 'Unable to remove the item.',
+          failure instanceof Error
+            ? failure.message
+            : 'Unable to remove the item.',
         );
       }
     } finally {

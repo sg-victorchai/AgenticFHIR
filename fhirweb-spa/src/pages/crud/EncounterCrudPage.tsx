@@ -2,14 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { EncounterEditSection } from '../../components/clinical/encounter/EncounterEditSection';
 import { EncounterViewSection } from '../../components/clinical/encounter/EncounterViewSection';
-import type { CustomEncounter, FormGroup, ReferenceOption } from '../../components/clinical/encounter/model';
+import type {
+  CustomEncounter,
+  FormGroup,
+  ReferenceOption,
+} from '../../components/clinical/encounter/model';
 import { useEncounterReferences } from '../../components/clinical/encounter/useEncounterReferences';
 import ConfirmationDialog from '../../components/common/ConfirmationDialog';
 import {
   useCreateResourceMutation,
   useDeleteResourceMutation,
   useGetResourceByIdQuery,
-  useUpdateResourceMutation
+  useUpdateResourceMutation,
 } from '../../services/fhir/client';
 import { getOperationOutcomeMessage } from '../../utils/fhirError';
 import { getPatientDisplayName } from '../../utils/patientDisplayName';
@@ -111,7 +115,8 @@ const EncounterCrudPage: React.FC = () => {
     ],
   });
 
-  const { organizationOptions, conditionOptions, practitionerOptions } = useEncounterReferences(patientId, formData.participant);
+  const { organizationOptions, conditionOptions, practitionerOptions } =
+    useEncounterReferences(patientId, formData.participant);
 
   // State for showing error message
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -520,69 +525,69 @@ const EncounterCrudPage: React.FC = () => {
               // Create a proper array of type objects
               cleanParticipant.type = Array.isArray(participant.type)
                 ? participant.type.map((typeItem) => {
-                  if (typeof typeItem === 'object' && typeItem !== null) {
-                    const newTypeItem: any = {};
+                    if (typeof typeItem === 'object' && typeItem !== null) {
+                      const newTypeItem: any = {};
 
-                    // Copy text property
-                    if (typeItem && 'text' in typeItem) {
-                      newTypeItem.text = typeItem.text;
-                    }
-
-                    // Ensure coding is a proper array
-                    if (typeItem && 'coding' in typeItem) {
-                      const coding = typeItem.coding;
-                      if (coding) {
-                        newTypeItem.coding = Array.isArray(coding)
-                          ? coding.map((code) =>
-                            typeof code === 'object' && code !== null
-                              ? { ...code }
-                              : { code },
-                          )
-                          : Object.values(coding).map((code) =>
-                            typeof code === 'object' && code !== null
-                              ? { ...code }
-                              : { code },
-                          );
+                      // Copy text property
+                      if (typeItem && 'text' in typeItem) {
+                        newTypeItem.text = typeItem.text;
                       }
-                    }
 
-                    return newTypeItem;
-                  }
-                  return typeItem;
-                })
+                      // Ensure coding is a proper array
+                      if (typeItem && 'coding' in typeItem) {
+                        const coding = typeItem.coding;
+                        if (coding) {
+                          newTypeItem.coding = Array.isArray(coding)
+                            ? coding.map((code) =>
+                                typeof code === 'object' && code !== null
+                                  ? { ...code }
+                                  : { code },
+                              )
+                            : Object.values(coding).map((code) =>
+                                typeof code === 'object' && code !== null
+                                  ? { ...code }
+                                  : { code },
+                              );
+                        }
+                      }
+
+                      return newTypeItem;
+                    }
+                    return typeItem;
+                  })
                 : Object.values(participant.type).map((typeItem) => {
-                  if (typeof typeItem === 'object') {
-                    const newTypeItem: any = {};
+                    if (typeof typeItem === 'object') {
+                      const newTypeItem: any = {};
 
-                    // Copy text property
-                    if (
-                      typeItem !== null &&
-                      typeItem !== undefined &&
-                      'text' in typeItem
-                    ) {
-                      newTypeItem.text = typeItem.text;
-                    }
-
-                    // Ensure coding is a proper array
-                    if (
-                      typeItem !== null &&
-                      typeItem !== undefined &&
-                      'coding' in typeItem
-                    ) {
-                      const coding = typeItem.coding;
-                      if (coding) {
-                        newTypeItem.coding = Array.isArray(coding)
-                          ? coding.map((code) => ({ ...code }))
-                          : Object.values(coding).map((code) => ({
-                            ...code,
-                          }));
+                      // Copy text property
+                      if (
+                        typeItem !== null &&
+                        typeItem !== undefined &&
+                        'text' in typeItem
+                      ) {
+                        newTypeItem.text = typeItem.text;
                       }
-                    }
 
-                    return newTypeItem;
-                  }
-                  return typeItem;
-                });
+                      // Ensure coding is a proper array
+                      if (
+                        typeItem !== null &&
+                        typeItem !== undefined &&
+                        'coding' in typeItem
+                      ) {
+                        const coding = typeItem.coding;
+                        if (coding) {
+                          newTypeItem.coding = Array.isArray(coding)
+                            ? coding.map((code) => ({ ...code }))
+                            : Object.values(coding).map((code) => ({
+                                ...code,
+                              }));
+                        }
+                      }
+
+                      return newTypeItem;
+                    }
+                    return typeItem;
+                  });
             }
 
             // Handle period field - ensure dates are properly formatted
@@ -623,7 +628,7 @@ const EncounterCrudPage: React.FC = () => {
           delete cleanedFormData[key as keyof typeof cleanedFormData];
         } else if (
           typeof cleanedFormData[key as keyof typeof cleanedFormData] ===
-          'object' &&
+            'object' &&
           cleanedFormData[key as keyof typeof cleanedFormData] !== null &&
           Object.keys(
             cleanedFormData[key as keyof typeof cleanedFormData] || {},
@@ -705,7 +710,7 @@ const EncounterCrudPage: React.FC = () => {
       console.error('Error deleting encounter:', error);
       alert(
         getOperationOutcomeMessage(error) ||
-        'Failed to delete encounter. Please try again.',
+          'Failed to delete encounter. Please try again.',
       );
     }
   };
@@ -800,9 +805,7 @@ const EncounterCrudPage: React.FC = () => {
 
   // Render a group for view mode
 
-
   // Render a group for edit mode
-
 
   return (
     <div className="max-w-4xl mx-auto p-4">
@@ -842,7 +845,18 @@ const EncounterCrudPage: React.FC = () => {
       {/* View mode for existing records */}
       {resourceId && !isEditMode ? (
         <div className="space-y-6 bg-white p-6 rounded-lg shadow-sm border border-gray-200">
-          {formGroups.map(group => <EncounterViewSection key={group.id} group={group} formData={formData} getEncounterTypeText={getEncounterTypeText} getClassDisplay={getClassDisplay} formatDate={formatDate} setFormData={setFormData} conditionOptions={conditionOptions} />)}
+          {formGroups.map((group) => (
+            <EncounterViewSection
+              key={group.id}
+              group={group}
+              formData={formData}
+              getEncounterTypeText={getEncounterTypeText}
+              getClassDisplay={getClassDisplay}
+              formatDate={formatDate}
+              setFormData={setFormData}
+              conditionOptions={conditionOptions}
+            />
+          ))}
 
           {/* Action buttons */}
           <div className="flex justify-between pt-4">
@@ -877,7 +891,22 @@ const EncounterCrudPage: React.FC = () => {
           onSubmit={handleSubmit}
           className="space-y-6 bg-white p-6 rounded-lg shadow-sm border border-gray-200"
         >
-          {formGroups.map(group => <EncounterEditSection key={group.id} group={group} formData={formData} handleChange={handleChange} formatDateForInput={formatDateForInput} handleReferenceChange={handleReferenceChange} organizationOptions={organizationOptions} setFormData={setFormData} conditionOptions={conditionOptions} addParticipant={addParticipant} practitionerOptions={practitionerOptions} removeParticipant={removeParticipant} />)}
+          {formGroups.map((group) => (
+            <EncounterEditSection
+              key={group.id}
+              group={group}
+              formData={formData}
+              handleChange={handleChange}
+              formatDateForInput={formatDateForInput}
+              handleReferenceChange={handleReferenceChange}
+              organizationOptions={organizationOptions}
+              setFormData={setFormData}
+              conditionOptions={conditionOptions}
+              addParticipant={addParticipant}
+              practitionerOptions={practitionerOptions}
+              removeParticipant={removeParticipant}
+            />
+          ))}
 
           {/* Display error message if exists */}
           {errorMessage && (

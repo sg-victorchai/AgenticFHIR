@@ -64,14 +64,16 @@ function mount(page: React.ReactElement, crud = false) {
         <Route
           element={
             <Outlet
-                context={{
-                  patient: {
-                    resourceType: 'Patient',
-                    id: 'patient-1',
-                    name: [{ text: 'Ada Patient', given: ['Ada'], family: 'Patient' }],
-                  },
-                  patientId: 'patient-1',
-                }}
+              context={{
+                patient: {
+                  resourceType: 'Patient',
+                  id: 'patient-1',
+                  name: [
+                    { text: 'Ada Patient', given: ['Ada'], family: 'Patient' },
+                  ],
+                },
+                patientId: 'patient-1',
+              }}
             />
           }
         >

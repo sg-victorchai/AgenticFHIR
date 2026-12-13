@@ -5,7 +5,9 @@ import { useMissionRecordRefresh } from './useMissionRecordRefresh';
 describe('useMissionRecordRefresh', () => {
   it('invalidates patient records when a mission reports created resources', () => {
     const invalidateRecords = vi.fn();
-    const { result } = renderHook(() => useMissionRecordRefresh(invalidateRecords));
+    const { result } = renderHook(() =>
+      useMissionRecordRefresh(invalidateRecords),
+    );
 
     expect(
       result.current.refreshIfWritten({
@@ -20,7 +22,9 @@ describe('useMissionRecordRefresh', () => {
 
   it('invalidates after an approved HITL write, then clears the approval marker', () => {
     const invalidateRecords = vi.fn();
-    const { result } = renderHook(() => useMissionRecordRefresh(invalidateRecords));
+    const { result } = renderHook(() =>
+      useMissionRecordRefresh(invalidateRecords),
+    );
 
     act(() => result.current.markApprovedWrite());
     expect(
@@ -44,7 +48,9 @@ describe('useMissionRecordRefresh', () => {
 
   it('does not invalidate when a mission reports no writes', () => {
     const invalidateRecords = vi.fn();
-    const { result } = renderHook(() => useMissionRecordRefresh(invalidateRecords));
+    const { result } = renderHook(() =>
+      useMissionRecordRefresh(invalidateRecords),
+    );
     expect(
       result.current.refreshIfWritten({
         missionId: 'mission-4',

@@ -62,10 +62,16 @@ describe('PatientCrudPage characterization', () => {
   it('creates a patient from new-route defaults and navigates after success', async () => {
     const { container } = renderAt('/patient/new');
 
-    expect(screen.getByRole('heading', { name: 'New Patient' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'New Patient' }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Patient active status' })).toHaveValue('true');
-    expect(screen.getByRole('combobox', { name: 'Patient gender' })).toHaveValue('unknown');
+    expect(
+      screen.getByRole('combobox', { name: 'Patient active status' }),
+    ).toHaveValue('true');
+    expect(
+      screen.getByRole('combobox', { name: 'Patient gender' }),
+    ).toHaveValue('unknown');
     expect(
       container.querySelector<HTMLInputElement>('input[name="name.0.family"]'),
     ).toHaveValue('');
@@ -102,14 +108,20 @@ describe('PatientCrudPage characterization', () => {
   it('updates the route patient and returns to view mode after success', async () => {
     renderAt('/patient/patient-42/details');
 
-    expect(await screen.findByRole('heading', { name: 'Patient: Lovelace, Ada' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Patient: Lovelace, Ada' }),
+    ).toBeInTheDocument();
     expect(api.getPatient).toHaveBeenCalledWith('patient-42', { skip: false });
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(api.updatePatient).toHaveBeenCalledOnce());
     expect(api.updatePatient).toHaveBeenCalledWith(api.patient);
-    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Edit' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Save' }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -18,7 +18,9 @@ const config: AgentEndpointConfig = {
   personaId: 'test',
 };
 
-const createRequest = (overrides: Partial<Parameters<typeof useAgentMissionRequest>[0]> = {}) =>
+const createRequest = (
+  overrides: Partial<Parameters<typeof useAgentMissionRequest>[0]> = {},
+) =>
   renderHook(() =>
     useAgentMissionRequest({
       agentConfig: config,
@@ -53,13 +55,18 @@ describe('useAgentMissionRequest', () => {
 
   it('sends the mission payload, tenant/custom/auth headers, and initial timeout', async () => {
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ missionId: 'mission-1', status: 'RUNNING' })),
+      new Response(
+        JSON.stringify({ missionId: 'mission-1', status: 'RUNNING' }),
+      ),
     );
     const { result } = createRequest({
       agentConfig: {
         ...config,
         headers: { 'X-Extra': 'extra', Authorization: 'configured-token' },
-        missionContext: { patientId: 'context-patient', delegatedBy: 'clinician-1' },
+        missionContext: {
+          patientId: 'context-patient',
+          delegatedBy: 'clinician-1',
+        },
       },
     });
 
@@ -90,7 +97,10 @@ describe('useAgentMissionRequest', () => {
     expect(authHeadersMock).toHaveBeenCalledWith(
       expect.objectContaining({ 'X-Tenant-ID': 'tenant-1' }),
     );
-    expect(mission).toMatchObject({ missionId: 'mission-1', status: 'RUNNING' });
+    expect(mission).toMatchObject({
+      missionId: 'mission-1',
+      status: 'RUNNING',
+    });
   });
 
   it.each([
@@ -102,24 +112,31 @@ describe('useAgentMissionRequest', () => {
       'https://agent.example/proxy/api/agent/AgentMission',
       'https://agent.example/api/agent/AgentMission/mission%2F1',
     ],
-  ])('uses the expected status URL for endpoint %s', async (endpoint, expectedUrl) => {
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ missionId: 'mission-1', status: 'RUNNING' })),
-    );
-    const { result } = createRequest({ agentConfig: { ...config, endpoint } });
+  ])(
+    'uses the expected status URL for endpoint %s',
+    async (endpoint, expectedUrl) => {
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ missionId: 'mission-1', status: 'RUNNING' }),
+        ),
+      );
+      const { result } = createRequest({
+        agentConfig: { ...config, endpoint },
+      });
 
-    await act(async () => {
-      await result.current.fetchMissionStatus('mission/1');
-    });
+      await act(async () => {
+        await result.current.fetchMissionStatus('mission/1');
+      });
 
-    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(expectedUrl, {
-      headers: expect.objectContaining({
-        'X-Tenant-ID': 'tenant-1',
-        Authorization: 'Bearer token-1',
-      }),
-      timeout: 10000,
-    });
-  });
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(expectedUrl, {
+        headers: expect.objectContaining({
+          'X-Tenant-ID': 'tenant-1',
+          Authorization: 'Bearer token-1',
+        }),
+        timeout: 10000,
+      });
+    },
+  );
 
   it('parses OperationOutcome diagnostics from failed status responses', async () => {
     fetchMock.mockResolvedValueOnce(

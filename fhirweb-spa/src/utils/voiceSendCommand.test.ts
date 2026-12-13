@@ -14,7 +14,9 @@ describe('voice send command', () => {
     'Review this patient 发送。',
   ])('recognizes and strips a trailing send command: %s', (transcript) => {
     expect(hasVoiceSendCommand(transcript)).toBe(true);
-    expect(stripVoiceSendCommand(transcript)).not.toMatch(/发送|over to|please check/i);
+    expect(stripVoiceSendCommand(transcript)).not.toMatch(
+      /发送|over to|please check/i,
+    );
   });
 
   it('does not send on a bare assistant name or a non-trailing phrase', () => {

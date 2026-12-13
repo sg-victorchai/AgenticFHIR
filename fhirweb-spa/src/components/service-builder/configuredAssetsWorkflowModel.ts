@@ -6,7 +6,9 @@ import type {
   WorkflowStage,
 } from '../../services/configuredAssetsService';
 
-export const workflowPrerequisites = (value: unknown): WorkflowPrerequisite[] => {
+export const workflowPrerequisites = (
+  value: unknown,
+): WorkflowPrerequisite[] => {
   const entries = Array.isArray(value) ? value : value ? [value] : [];
   return entries.filter(
     (entry): entry is WorkflowPrerequisite =>
@@ -14,7 +16,9 @@ export const workflowPrerequisites = (value: unknown): WorkflowPrerequisite[] =>
   );
 };
 
-export const conditionalRoutes = (value: unknown): WorkflowConditionalRoute[] => {
+export const conditionalRoutes = (
+  value: unknown,
+): WorkflowConditionalRoute[] => {
   const entries = Array.isArray(value) ? value : value ? [value] : [];
   return entries.flatMap((entry) => {
     if (!entry || typeof entry !== 'object') return [];
@@ -48,7 +52,9 @@ export const transitionTargets = (action: WorkflowAction) => [
 export const isTerminalStage = (stage: WorkflowStage) =>
   stage.uiHint?.terminal === true || !(stage.action?.length ?? 0);
 
-export const orderWorkflowStages = (stages: WorkflowStage[]): WorkflowStage[] => {
+export const orderWorkflowStages = (
+  stages: WorkflowStage[],
+): WorkflowStage[] => {
   const byId = new Map(stages.map((stage) => [stage.stageId, stage]));
   const incoming = new Set(
     stages.flatMap((stage) =>

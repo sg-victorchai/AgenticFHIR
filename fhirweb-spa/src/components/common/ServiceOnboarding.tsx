@@ -529,11 +529,7 @@ export default function ServiceOnboarding({
           className="mb-3 border-l-4 border-rose-400 bg-rose-50 p-3 text-sm text-rose-800"
         >
           {error}{' '}
-          <button
-            type="button"
-            onClick={retryHistory}
-            className="underline"
-          >
+          <button type="button" onClick={retryHistory} className="underline">
             Retry
           </button>
         </div>

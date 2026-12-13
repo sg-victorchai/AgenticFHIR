@@ -144,7 +144,9 @@ describe('onboarding lifecycle', () => {
     const { result } = renderHook(() =>
       useOnboardingLifecycle(undefined, false, 'session-1', callbacks),
     );
-    await waitFor(() => expect(result.current.session?.sessionId).toBe('session-1'));
+    await waitFor(() =>
+      expect(result.current.session?.sessionId).toBe('session-1'),
+    );
     expect(result.current.complete).toBe(true);
     expect(callbacks.onResumed).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -173,7 +175,9 @@ describe('onboarding lifecycle', () => {
     const { result } = renderHook(() =>
       useOnboardingLifecycle(undefined, false, 'session-1', callbacks),
     );
-    await waitFor(() => expect(result.current.session?.sessionId).toBe('session-1'));
+    await waitFor(() =>
+      expect(result.current.session?.sessionId).toBe('session-1'),
+    );
     await act(async () => {
       await result.current.refreshInterruptedSession();
     });
@@ -211,8 +215,12 @@ describe('onboarding lifecycle', () => {
       await result.current.confirmAbandon();
     });
     expect(abandonOnboardingSession).toHaveBeenCalledWith('session-1');
-    expect(sessionStorage.getItem('service-onboarding-title:session-1')).toBeNull();
-    expect(sessionStorage.getItem('service-onboarding-context:session-1')).toBeNull();
+    expect(
+      sessionStorage.getItem('service-onboarding-title:session-1'),
+    ).toBeNull();
+    expect(
+      sessionStorage.getItem('service-onboarding-context:session-1'),
+    ).toBeNull();
     expect(sessionStorage.getItem('service-onboarding-session')).toBeNull();
     expect(result.current.abandoningSession).toBeNull();
     expect(listOnboardingSessions).toHaveBeenCalledTimes(2);
@@ -223,7 +231,9 @@ describe('onboarding lifecycle', () => {
     const { result } = renderHook(() =>
       useOnboardingLifecycle(undefined, false, 'session-1', callbacks),
     );
-    await waitFor(() => expect(result.current.session?.sessionId).toBe('session-1'));
+    await waitFor(() =>
+      expect(result.current.session?.sessionId).toBe('session-1'),
+    );
     sessionStorage.setItem('service-onboarding-session', 'session-1');
     sessionStorage.setItem('service-onboarding-context:session-1', 'storage');
     await act(async () => {

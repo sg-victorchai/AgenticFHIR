@@ -6,7 +6,9 @@ describe('MarkdownMessageContent', () => {
   it('renders heading levels and ordered and unordered lists with existing styles', () => {
     const { container } = render(
       <MarkdownMessageContent
-        text={'# Main\n## Section\n### Detail\n- First\n- Second\n1. Third\n2. Fourth'}
+        text={
+          '# Main\n## Section\n### Detail\n- First\n- Second\n1. Third\n2. Fourth'
+        }
       />,
     );
 
@@ -21,8 +23,12 @@ describe('MarkdownMessageContent', () => {
     ).toHaveClass('font-bold');
     expect(container.querySelector('ul')).toHaveClass('list-disc');
     expect(container.querySelector('ol')).toHaveClass('list-decimal');
-    expect(within(container.querySelector('ul')!).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(container.querySelector('ol')!).getAllByRole('listitem')).toHaveLength(2);
+    expect(
+      within(container.querySelector('ul')!).getAllByRole('listitem'),
+    ).toHaveLength(2);
+    expect(
+      within(container.querySelector('ol')!).getAllByRole('listitem'),
+    ).toHaveLength(2);
   });
 
   it('parses markdown table rows and keeps inline emphasis in cells', () => {
@@ -33,10 +39,18 @@ describe('MarkdownMessageContent', () => {
     );
 
     const table = screen.getByRole('table');
-    expect(within(table).getByRole('columnheader', { name: 'Name' })).toBeVisible();
-    expect(within(table).getByRole('columnheader', { name: 'Status' })).toBeVisible();
+    expect(
+      within(table).getByRole('columnheader', { name: 'Name' }),
+    ).toBeVisible();
+    expect(
+      within(table).getByRole('columnheader', { name: 'Status' }),
+    ).toBeVisible();
     expect(within(table).getByRole('cell', { name: 'Ada' })).toBeVisible();
-    expect(within(table).getByRole('cell', { name: 'Active' }).querySelector('strong')).not.toBeNull();
+    expect(
+      within(table)
+        .getByRole('cell', { name: 'Active' })
+        .querySelector('strong'),
+    ).not.toBeNull();
   });
 
   it('renders fenced blocks verbatim with the existing code block styling', () => {

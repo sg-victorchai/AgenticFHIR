@@ -46,7 +46,10 @@ const FriendlyResourceAttributes: React.FC<{ resource: any }> = ({
 
     if (Array.isArray(value)) {
       return (
-        <div key={path} className="border-b border-gray-100 py-3 last:border-b-0">
+        <div
+          key={path}
+          className="border-b border-gray-100 py-3 last:border-b-0"
+        >
           <dt className="text-xs font-semibold text-gray-500">{label}</dt>
           <dd className="mt-2 space-y-2">
             {value.length === 0 ? (
@@ -63,7 +66,10 @@ const FriendlyResourceAttributes: React.FC<{ resource: any }> = ({
 
     if ('coding' in value) {
       return (
-        <div key={path} className="border-b border-gray-100 py-3 last:border-b-0">
+        <div
+          key={path}
+          className="border-b border-gray-100 py-3 last:border-b-0"
+        >
           <dt className="text-xs font-semibold text-gray-500">{label}</dt>
           <dd className="mt-2 space-y-2">
             {value.coding?.map((coding: any, index: number) => (

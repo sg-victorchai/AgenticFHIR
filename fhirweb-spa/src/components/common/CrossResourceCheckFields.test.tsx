@@ -1,11 +1,17 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import CrossResourceCheckFields, { CheckItem } from './CrossResourceCheckFields';
+import CrossResourceCheckFields, {
+  CheckItem,
+} from './CrossResourceCheckFields';
 
 describe('CrossResourceCheckFields', () => {
   it('renders prerequisite check inputs and emits edits and row intents', () => {
     const checks: CheckItem[] = [
-      { query: 'Patient?active=true', minCount: '1', message: 'Must be active' },
+      {
+        query: 'Patient?active=true',
+        minCount: '1',
+        message: 'Must be active',
+      },
     ];
     const onCheckChange = vi.fn();
     const onCheckRemove = vi.fn();

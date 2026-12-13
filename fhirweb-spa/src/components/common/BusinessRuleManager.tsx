@@ -370,7 +370,9 @@ function RuleEditor({
             checks={checks}
             onCheckChange={updateCheck}
             onCheckRemove={(index) =>
-              setChecks((rows) => rows.filter((_, rowIndex) => rowIndex !== index))
+              setChecks((rows) =>
+                rows.filter((_, rowIndex) => rowIndex !== index),
+              )
             }
             onCheckAdd={() =>
               setChecks((rows) => [

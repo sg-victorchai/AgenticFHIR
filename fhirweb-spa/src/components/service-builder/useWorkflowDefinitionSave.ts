@@ -45,10 +45,7 @@ export function useWorkflowDefinitionSave({
     };
   }, [scope]);
 
-  const save = async (
-    workflow: WorkflowObject,
-    original: WorkflowObject,
-  ) => {
+  const save = async (workflow: WorkflowObject, original: WorkflowObject) => {
     if (
       !canEdit ||
       !changeSetId?.trim() ||
@@ -104,7 +101,9 @@ export function useWorkflowDefinitionSave({
     } catch (failure) {
       if (isCurrent())
         setError(
-          failure instanceof Error ? failure.message : 'Unable to save workflow.',
+          failure instanceof Error
+            ? failure.message
+            : 'Unable to save workflow.',
         );
     } finally {
       if (activeSave.current === saveToken) {

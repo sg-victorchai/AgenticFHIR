@@ -1020,8 +1020,7 @@ export default function ConfiguredAssetsCatalog({
               onIdentifier={workflowAssignment.setIdentifier}
               onCommand={(command) => {
                 if (command === 'close') workflowAssignment.close();
-                else if (command === 'verify')
-                  void workflowAssignment.verify();
+                else if (command === 'verify') void workflowAssignment.verify();
                 else void workflowAssignment.save();
               }}
             />

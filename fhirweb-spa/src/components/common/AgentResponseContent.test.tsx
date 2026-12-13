@@ -23,11 +23,16 @@ describe('AgentResponseContent', () => {
 
   it('renders plain text with preserved whitespace', () => {
     const { container } = render(
-      <AgentResponseContent text={'First line\nSecond line'} onResourceLink={onResourceLink} />,
+      <AgentResponseContent
+        text={'First line\nSecond line'}
+        onResourceLink={onResourceLink}
+      />,
     );
 
     expect(container.querySelector('p')).toHaveClass('whitespace-pre-wrap');
-    expect(screen.getByText(/First line/)).toHaveTextContent('First line Second line');
+    expect(screen.getByText(/First line/)).toHaveTextContent(
+      'First line Second line',
+    );
   });
 
   it('renders JSON objects as key-value content and arrays as tables', () => {
@@ -59,7 +64,9 @@ describe('AgentResponseContent', () => {
       />,
     );
 
-    expect(container.querySelector('pre')).toHaveTextContent('| Name | Status |');
+    expect(container.querySelector('pre')).toHaveTextContent(
+      '| Name | Status |',
+    );
 
     rerender(
       <AgentResponseContent
@@ -67,7 +74,9 @@ describe('AgentResponseContent', () => {
         onResourceLink={onResourceLink}
       />,
     );
-    expect(screen.getByText('Error: request failed')).toHaveClass('text-red-700');
+    expect(screen.getByText('Error: request failed')).toHaveClass(
+      'text-red-700',
+    );
   });
 
   it('passes markdown resource links to the supplied callback', () => {
@@ -79,7 +88,9 @@ describe('AgentResponseContent', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: `Patient/${resourceId}` }));
+    fireEvent.click(
+      screen.getByRole('button', { name: `Patient/${resourceId}` }),
+    );
     expect(onResourceLink).toHaveBeenCalledWith('Patient', resourceId);
   });
 });

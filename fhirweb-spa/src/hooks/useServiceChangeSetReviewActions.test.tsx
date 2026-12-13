@@ -7,9 +7,10 @@ import {
 import useServiceChangeSetReviewActions from './useServiceChangeSetReviewActions';
 
 vi.mock('../services/serviceChangeSetService', async (importOriginal) => {
-  const service = await importOriginal<
-    typeof import('../services/serviceChangeSetService')
-  >();
+  const service =
+    await importOriginal<
+      typeof import('../services/serviceChangeSetService')
+    >();
   return { ...service, changeSetAction: vi.fn() };
 });
 
@@ -73,11 +74,16 @@ describe('useServiceChangeSetReviewActions', () => {
       });
     });
 
-    expect(changeSetAction).toHaveBeenCalledWith('set-42', 'reject', '"etag-9"', {
-      note: 'Please revise this.',
-      items: ['BUSINESS_RULE:rule-1'],
-      elementRef: 'Plan.activity',
-    });
+    expect(changeSetAction).toHaveBeenCalledWith(
+      'set-42',
+      'reject',
+      '"etag-9"',
+      {
+        note: 'Please revise this.',
+        items: ['BUSINESS_RULE:rule-1'],
+        elementRef: 'Plan.activity',
+      },
+    );
   });
 
   it('refreshes after a stale ETag conflict without reporting success', async () => {

@@ -8,7 +8,10 @@ import {
 import { useLazyGetResourceByIdQuery } from '../../services/fhir/client';
 import { useAgentResponseResourceLink } from '../../hooks/useAgentResponseResourceLink';
 import { AgentResponseContent } from './AgentResponseContent';
-import { ResourceRecordDialog, type ResourceActions } from './ResourceRecordDialog';
+import {
+  ResourceRecordDialog,
+  type ResourceActions,
+} from './ResourceRecordDialog';
 import { ResourceSummaryDialog } from './ResourceSummaryDialog';
 
 export { MarkdownMessageContent } from './AgentResponseMarkdown';
@@ -39,11 +42,8 @@ export const AgentResponseFormatter: React.FC<AgentResponseFormatterProps> = ({
   compact = false,
   resourceActions,
 }) => {
-  const {
-    linkedResource,
-    openLinkedResource,
-    closeLinkedResource,
-  } = useAgentResponseResourceLink();
+  const { linkedResource, openLinkedResource, closeLinkedResource } =
+    useAgentResponseResourceLink();
 
   return (
     <div className="space-y-3">

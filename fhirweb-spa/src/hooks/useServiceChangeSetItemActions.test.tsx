@@ -9,9 +9,10 @@ import {
 import useServiceChangeSetItemActions from './useServiceChangeSetItemActions';
 
 vi.mock('../services/serviceChangeSetService', async (importOriginal) => {
-  const service = await importOriginal<
-    typeof import('../services/serviceChangeSetService')
-  >();
+  const service =
+    await importOriginal<
+      typeof import('../services/serviceChangeSetService')
+    >();
   return {
     ...service,
     markChangeSetStage: vi.fn(),
@@ -39,12 +40,7 @@ describe('useServiceChangeSetItemActions', () => {
     );
 
     await act(async () => {
-      await result.current.markStage(
-        'set-42',
-        7,
-        'SKIPPED',
-        'Not applicable',
-      );
+      await result.current.markStage('set-42', 7, 'SKIPPED', 'Not applicable');
     });
 
     expect(markChangeSetStage).toHaveBeenCalledWith(
@@ -105,7 +101,12 @@ describe('useServiceChangeSetItemActions', () => {
     );
 
     await act(async () => {
-      await result.current.removeItem('set-42', 'BUSINESS_RULE', 'rule-1', null);
+      await result.current.removeItem(
+        'set-42',
+        'BUSINESS_RULE',
+        'rule-1',
+        null,
+      );
       await result.current.setItemScope(
         'set-42',
         'BUSINESS_RULE',

@@ -24,7 +24,9 @@ vi.mock('../common/AgentResponseFormatter', () => ({
       data-sources-count={response.sources.length}
       data-compact={compact}
       data-allow-edit={resourceActions.allowEdit}
-      data-editable-resource-ids={resourceActions.editableResourceIds?.join(',')}
+      data-editable-resource-ids={resourceActions.editableResourceIds?.join(
+        ',',
+      )}
       data-editable-since={resourceActions.editableSince}
     />
   ),

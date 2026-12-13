@@ -31,9 +31,9 @@ describe('change-set display model', () => {
     expect(changeSetTitle(title, { [sessionId]: 'PatientProfile' })).toBe(
       'Patient Profile Onboarding Set',
     );
-    expect(
-      changeSetTitle(title, {}, [item({ key: 'CarePlan' })]),
-    ).toBe('Care Plan Onboarding Set');
+    expect(changeSetTitle(title, {}, [item({ key: 'CarePlan' })])).toBe(
+      'Care Plan Onboarding Set',
+    );
     expect(changeSetTitle(title, {})).toBe('Onboarding Set');
     expect(changeSetTitle('Existing title', {})).toBe('Existing title');
     expect(changeSetTitle('', {})).toBe('New Onboarding Set');
@@ -45,7 +45,9 @@ describe('change-set display model', () => {
     expect(formatTimestamp(null)).toBe('Not available');
     expect(formatTimestamp('not-a-date')).toBe('Not available');
     const timestamp = '2026-12-13T10:30:00.000Z';
-    expect(formatTimestamp(timestamp)).toBe(new Date(timestamp).toLocaleString());
+    expect(formatTimestamp(timestamp)).toBe(
+      new Date(timestamp).toLocaleString(),
+    );
     expect(changeTimestamp(item({ changedAt: timestamp }))).toBe(timestamp);
     expect(changeTimestamp(item({ changedAt: 'not-a-date' }))).toBeUndefined();
   });

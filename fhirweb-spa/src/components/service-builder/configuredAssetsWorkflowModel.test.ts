@@ -43,7 +43,10 @@ describe('configured assets workflow model', () => {
           { actionId: 'b-to-a', actionType: 'transition', toStage: 'cycle-a' },
         ],
       },
-      { stageId: 'branch', action: [{ actionId: 'finish', toStage: 'explicit-terminal' }] },
+      {
+        stageId: 'branch',
+        action: [{ actionId: 'finish', toStage: 'explicit-terminal' }],
+      },
     ];
 
     expect(orderWorkflowStages(stages).map((stage) => stage.stageId)).toEqual([
@@ -98,19 +101,28 @@ describe('configured assets workflow model', () => {
 
   it('normalizes malformed optional prerequisites and conditional routes without throwing', () => {
     expect(workflowPrerequisites(null)).toEqual([]);
-    expect(workflowPrerequisites(['valid', null, 2, { label: 'Check' }])).toEqual([
-      { label: 'Check' },
-    ]);
+    expect(
+      workflowPrerequisites(['valid', null, 2, { label: 'Check' }]),
+    ).toEqual([{ label: 'Check' }]);
     expect(
       conditionalRoutes([
         null,
         2,
         { condition: 'legacy condition', stage: 'legacy-target' },
-        { conditionQuery: 'preferred', condition: 'ignored', toStage: 'target', fhirMutation: [] },
+        {
+          conditionQuery: 'preferred',
+          condition: 'ignored',
+          toStage: 'target',
+          fhirMutation: [],
+        },
         { toStage: 2 },
       ]),
     ).toEqual([
-      { conditionQuery: 'legacy condition', toStage: 'legacy-target', fhirMutation: undefined },
+      {
+        conditionQuery: 'legacy condition',
+        toStage: 'legacy-target',
+        fhirMutation: undefined,
+      },
       { conditionQuery: 'preferred', toStage: 'target', fhirMutation: [] },
     ]);
   });

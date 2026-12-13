@@ -1,4 +1,7 @@
-import type { AgentEndpointConfig, MissionExecutionResult } from '../types/agent';
+import type {
+  AgentEndpointConfig,
+  MissionExecutionResult,
+} from '../types/agent';
 import { getAuthenticatedHeaders } from '../services/auth/oidc';
 import { extractOperationOutcomeText } from '../utils/fhirError';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
@@ -119,5 +122,10 @@ export const useAgentMissionRequest = ({
     return normalizeMissionPayload(parsed, response.headers);
   };
 
-  return { agentApiUrl, buildAgentHeaders, submitMissionRequest, fetchMissionStatus };
+  return {
+    agentApiUrl,
+    buildAgentHeaders,
+    submitMissionRequest,
+    fetchMissionStatus,
+  };
 };

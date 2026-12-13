@@ -107,7 +107,9 @@ describe('CarePlanCrudPage create and update lifecycle', () => {
         period: { start: '2026-12-15', end: '2027-01-15' },
       }),
     });
-    expect(mocks.navigate).toHaveBeenCalledWith('/patient/patient-123/careplan');
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      '/patient/patient-123/careplan',
+    );
   });
 
   it('loads and updates an existing CarePlan while preserving its patient subject', async () => {
@@ -135,7 +137,9 @@ describe('CarePlanCrudPage create and update lifecycle', () => {
 
     render(<CarePlanCrudPage />);
 
-    expect(await screen.findByText('Initial rehabilitation plan')).toBeVisible();
+    expect(
+      await screen.findByText('Initial rehabilitation plan'),
+    ).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Care Plan' }));
     expect(screen.getByLabelText('Title *')).toHaveValue(
       'Initial rehabilitation plan',
@@ -176,6 +180,8 @@ describe('CarePlanCrudPage create and update lifecycle', () => {
         period: { start: '2026-11-01', end: '2027-01-01' },
       }),
     });
-    expect(mocks.navigate).toHaveBeenCalledWith('/patient/patient-123/careplan');
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      '/patient/patient-123/careplan',
+    );
   });
 });

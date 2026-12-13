@@ -26,7 +26,9 @@ const conflictMessage =
   'Someone changed this onboarding set. Review the refreshed version before continuing.';
 
 export function useServiceChangeSetDiscard(callbacks: Callbacks) {
-  const [target, setTarget] = useState<ServiceChangeSetDiscardTarget | null>(null);
+  const [target, setTarget] = useState<ServiceChangeSetDiscardTarget | null>(
+    null,
+  );
 
   const prepare = async (
     item: ServiceChangeSet,

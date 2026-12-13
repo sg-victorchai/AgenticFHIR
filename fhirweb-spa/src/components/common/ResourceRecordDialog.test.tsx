@@ -18,10 +18,7 @@ vi.mock('../../services/fhir/client', () => ({
     mocks.fetchResource,
     { data: mocks.resource, isFetching: false, isError: false },
   ],
-  useUpdateResourceMutation: () => [
-    mocks.updateResource,
-    { isLoading: false },
-  ],
+  useUpdateResourceMutation: () => [mocks.updateResource, { isLoading: false }],
 }));
 
 const renderDialog = (resourceActions?: {
@@ -66,7 +63,10 @@ describe('ResourceRecordDialog', () => {
   });
 
   it('fetches the record, updates it, then fetches it again after save', async () => {
-    renderDialog({ allowEdit: true, editableResourceIds: ['Observation/obs-1'] });
+    renderDialog({
+      allowEdit: true,
+      editableResourceIds: ['Observation/obs-1'],
+    });
 
     await waitFor(() =>
       expect(mocks.fetchResource).toHaveBeenCalledWith({
@@ -84,9 +84,7 @@ describe('ResourceRecordDialog', () => {
         resource: mocks.resource,
       }),
     );
-    await waitFor(() =>
-      expect(mocks.fetchResource).toHaveBeenCalledTimes(2),
-    );
+    await waitFor(() => expect(mocks.fetchResource).toHaveBeenCalledTimes(2));
     expect(
       screen.getByText('Changes saved to the patient record.'),
     ).toBeTruthy();

@@ -63,13 +63,17 @@ describe('useAgentConversationSpeech', () => {
   it('switches the enabled implementation when the configured provider changes', () => {
     const { rerender } = renderHook(() => useAgentConversationSpeech(options));
 
-    expect(vi.mocked(useBrowserVoiceInput).mock.lastCall?.[0].enabled).toBe(true);
+    expect(vi.mocked(useBrowserVoiceInput).mock.lastCall?.[0].enabled).toBe(
+      true,
+    );
     expect(vi.mocked(useRealtimeSpeechToText).mock.lastCall?.[0]).toBe(false);
 
     provider = 'realtime-api';
     rerender();
 
-    expect(vi.mocked(useBrowserVoiceInput).mock.lastCall?.[0].enabled).toBe(false);
+    expect(vi.mocked(useBrowserVoiceInput).mock.lastCall?.[0].enabled).toBe(
+      false,
+    );
     expect(vi.mocked(useRealtimeSpeechToText).mock.lastCall?.[0]).toBe(true);
   });
 

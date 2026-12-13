@@ -224,7 +224,8 @@ export const useAgentMissionLifecycle = <TIntervention = unknown>(
 
   const watch = (missionId: string) => {
     if (!optionsRef.current.enabled) return;
-    if (!resolvedRef.current && activeMissionIdRef.current === missionId) return;
+    if (!resolvedRef.current && activeMissionIdRef.current === missionId)
+      return;
     const runId = ++runIdRef.current;
     resolvedRef.current = false;
     watchMission(missionId, runId);

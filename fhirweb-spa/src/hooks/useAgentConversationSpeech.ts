@@ -41,7 +41,13 @@ export function useAgentConversationSpeech({
     onSendMessage,
     onVoiceStart,
   });
-  const current = useRef({ config, realtimeProvider, realtime, browser, input });
+  const current = useRef({
+    config,
+    realtimeProvider,
+    realtime,
+    browser,
+    input,
+  });
   current.current = { config, realtimeProvider, realtime, browser, input };
 
   const toggle = useCallback(() => {
@@ -58,13 +64,10 @@ export function useAgentConversationSpeech({
     else state.browser.start();
   }, []);
 
-  const stop = useCallback(
-    (preserveVoiceMode = false) => {
-      current.current.browser.stop(!preserveVoiceMode);
-      current.current.realtime.stop(false);
-    },
-    [],
-  );
+  const stop = useCallback((preserveVoiceMode = false) => {
+    current.current.browser.stop(!preserveVoiceMode);
+    current.current.realtime.stop(false);
+  }, []);
 
   const abort = useCallback(() => {
     current.current.browser.abort();

@@ -27,9 +27,11 @@ describe('useDataAssetsCatalog', () => {
     const { result } = renderHook(() => useDataAssetsCatalog(null));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    await waitFor(() => expect(result.current.definitionUrls).toEqual({
-      Patient: 'http://example.test/StructureDefinition/Patient',
-    }));
+    await waitFor(() =>
+      expect(result.current.definitionUrls).toEqual({
+        Patient: 'http://example.test/StructureDefinition/Patient',
+      }),
+    );
     expect(result.current.resources).toEqual([
       { type: 'Patient' },
       { type: 'StructureDefinition' },
@@ -40,7 +42,10 @@ describe('useDataAssetsCatalog', () => {
 
   it('loads details for the selected resource and clears them on deselection', async () => {
     const details = {
-      structureDefinition: { resourceType: 'StructureDefinition', id: 'Patient' },
+      structureDefinition: {
+        resourceType: 'StructureDefinition',
+        id: 'Patient',
+      },
       operations: [],
     };
     vi.mocked(listDataAssets).mockResolvedValue([]);
@@ -59,7 +64,9 @@ describe('useDataAssetsCatalog', () => {
   });
 
   it('reports metadata list failures', async () => {
-    vi.mocked(listDataAssets).mockRejectedValue(new Error('metadata unavailable'));
+    vi.mocked(listDataAssets).mockRejectedValue(
+      new Error('metadata unavailable'),
+    );
     const { result } = renderHook(() => useDataAssetsCatalog(null));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.loadError).toBe('metadata unavailable');

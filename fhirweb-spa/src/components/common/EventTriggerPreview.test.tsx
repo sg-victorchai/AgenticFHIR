@@ -30,7 +30,9 @@ describe('EventTriggerPreview', () => {
     const sample = screen.getByLabelText('Sample triggering resource');
     expect(sample).toHaveValue('{"resourceType":"Encounter"}');
     fireEvent.change(sample, { target: { value: '{"status":"finished"}' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Preview mapped write' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Preview mapped write' }),
+    );
 
     expect(onResourceTextChange).toHaveBeenCalledWith('{"status":"finished"}');
     expect(onPreview).toHaveBeenCalledOnce();
@@ -100,6 +102,8 @@ describe('EventTriggerPreview', () => {
         fallbackOperation=""
       />,
     );
-    expect(screen.getByRole('button', { name: 'Preview mapped write' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Preview mapped write' }),
+    ).toBeDisabled();
   });
 });

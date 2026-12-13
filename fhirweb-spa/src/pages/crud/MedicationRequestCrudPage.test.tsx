@@ -64,7 +64,9 @@ describe('MedicationRequestCrudPage mutations', () => {
     render(<MedicationRequestCrudPage />);
 
     expect(
-      screen.getByText('Creating new medication request for Ada L. (preferred)'),
+      screen.getByText(
+        'Creating new medication request for Ada L. (preferred)',
+      ),
     ).toBeVisible();
 
     fireEvent.change(screen.getByLabelText('Medication Name *'), {

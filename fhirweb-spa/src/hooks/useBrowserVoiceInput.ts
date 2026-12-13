@@ -42,8 +42,12 @@ export const useBrowserVoiceInput = (options: BrowserVoiceInputOptions) => {
     const Recognition = getSpeechRecognition();
     if (!Recognition) return;
     const recognition = new Recognition();
-    const { language, input, setInput: updateInput, onSendMessage } =
-      optionsRef.current;
+    const {
+      language,
+      input,
+      setInput: updateInput,
+      onSendMessage,
+    } = optionsRef.current;
     recognition.lang =
       language === 'auto'
         ? typeof navigator === 'undefined'
@@ -155,13 +159,7 @@ export const useBrowserVoiceInput = (options: BrowserVoiceInputOptions) => {
   }, [abort, options.enabled]);
 
   useEffect(() => {
-    if (
-      !options.enabled ||
-      !voiceMode ||
-      listening ||
-      options.paused
-    )
-      return;
+    if (!options.enabled || !voiceMode || listening || options.paused) return;
     startListening();
   }, [listening, options.enabled, options.paused, startListening, voiceMode]);
 

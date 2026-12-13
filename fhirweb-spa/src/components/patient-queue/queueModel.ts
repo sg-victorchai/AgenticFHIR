@@ -41,10 +41,14 @@ export const classifyEncounter = (enc: Encounter): QueueStage => {
           : 'awaiting-triage';
       if (id === 'waiting-room') return 'awaiting-clinician';
       if (id === 'in-consultation')
-        return location.status === 'active' ? 'in-consultation' : 'waiting-patient';
+        return location.status === 'active'
+          ? 'in-consultation'
+          : 'waiting-patient';
       if (id === 'medication') return 'awaiting-medication';
       if (id === 'billing')
-        return location.status === 'completed' ? 'completed' : 'awaiting-billing';
+        return location.status === 'completed'
+          ? 'completed'
+          : 'awaiting-billing';
     }
   }
 
@@ -125,7 +129,11 @@ export const applyMedicationDispense = (enc: Encounter): Encounter => {
     location: { identifier: { value: 'billing' } },
     status: 'planned',
   });
-  return { ...enc, status: 'in-progress', location: locations as any } as Encounter;
+  return {
+    ...enc,
+    status: 'in-progress',
+    location: locations as any,
+  } as Encounter;
 };
 
 export const applyCollectPayment = (enc: Encounter): Encounter => {
@@ -146,5 +154,9 @@ export const applyCollectPayment = (enc: Encounter): Encounter => {
       period: { start: nowISO(), end: nowISO() },
     };
   }
-  return { ...enc, status: 'completed', location: locations as any } as Encounter;
+  return {
+    ...enc,
+    status: 'completed',
+    location: locations as any,
+  } as Encounter;
 };

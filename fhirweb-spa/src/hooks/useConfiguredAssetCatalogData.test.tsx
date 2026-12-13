@@ -10,7 +10,10 @@ import {
 import { useConfiguredAssetCatalogData } from './useConfiguredAssetCatalogData';
 
 vi.mock('../services/configuredAssetsService', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../services/configuredAssetsService')>();
+  const actual =
+    await importOriginal<
+      typeof import('../services/configuredAssetsService')
+    >();
   return {
     ...actual,
     disableConfiguredAsset: vi.fn(),
@@ -45,10 +48,15 @@ describe('useConfiguredAssetCatalogData', () => {
   });
 
   it('loads asset, rules, and optional workflow while keeping rule failure local', async () => {
-    const selectedAsset = { resourceType: 'Observation', workflowName: 'checks' };
+    const selectedAsset = {
+      resourceType: 'Observation',
+      workflowName: 'checks',
+    };
     const workflow = { resourceType: 'WorkflowDefinition', stage: [] };
     vi.mocked(getConfiguredAsset).mockResolvedValue(selectedAsset as any);
-    vi.mocked(getAssetBusinessRules).mockRejectedValue(new Error('rules unavailable'));
+    vi.mocked(getAssetBusinessRules).mockRejectedValue(
+      new Error('rules unavailable'),
+    );
     vi.mocked(getConfiguredAssetWorkflow).mockResolvedValue(workflow as any);
 
     const { result } = renderHook(() =>
@@ -63,8 +71,12 @@ describe('useConfiguredAssetCatalogData', () => {
   });
 
   it('reports the primary asset failure and disable mutation failure', async () => {
-    vi.mocked(getConfiguredAsset).mockRejectedValue(new Error('asset unavailable'));
-    vi.mocked(disableConfiguredAsset).mockRejectedValue(new Error('disable denied'));
+    vi.mocked(getConfiguredAsset).mockRejectedValue(
+      new Error('asset unavailable'),
+    );
+    vi.mocked(disableConfiguredAsset).mockRejectedValue(
+      new Error('disable denied'),
+    );
     const { result } = renderHook(() =>
       useConfiguredAssetCatalogData('Patient', undefined, 0),
     );

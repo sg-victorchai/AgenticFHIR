@@ -63,8 +63,9 @@ export const mapPatientBundleToResults = (
               nokEntry.relationship?.[0]?.coding?.[0]?.display ||
               nokEntry.relationship?.[0]?.text ||
               'Relative',
-            phone: nokEntry.telecom?.find((telecom) => telecom.system === 'phone')
-              ?.value,
+            phone: nokEntry.telecom?.find(
+              (telecom) => telecom.system === 'phone',
+            )?.value,
           }
         : undefined;
 

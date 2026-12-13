@@ -25,9 +25,7 @@ interface Callbacks {
   onConflict: () => void;
 }
 
-export default function useServiceChangeSetReviewActions(
-  callbacks: Callbacks,
-) {
+export default function useServiceChangeSetReviewActions(callbacks: Callbacks) {
   return async (
     id: string,
     action: ServiceChangeSetReviewAction,
