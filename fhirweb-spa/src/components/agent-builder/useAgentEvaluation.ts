@@ -1,12 +1,32 @@
-import { useState, useEffect, useCallback } from 'react';
-import { agentBuilderService, type PersonaSummary, type SeedStatus, type ScenarioDetail, type EvalRun } from '../../services/agentBuilderService';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  agentBuilderService,
+  type PersonaSummary,
+  type SeedStatus,
+  type ScenarioDetail,
+  type EvalRun,
+} from '../../services/agentBuilderService';
 
 interface EvaluationOptions {
-  evaluationTarget: PersonaSummary | null; tenantId: string; busy: boolean;
-  onBusyChange: (busy: boolean) => void; onNotify: (kind: 'success' | 'error', text: string) => void;
-  onScenarioCreated: () => void; onOpen: () => void;
+  evaluationTarget: PersonaSummary | null;
+  tenantId: string;
+  busy: boolean;
+  active: boolean;
+  onBusyChange: (busy: boolean) => void;
+  onNotify: (kind: 'success' | 'error', text: string) => void;
+  onScenarioCreated: () => void;
+  onOpen: () => void;
 }
-export function useAgentEvaluation({ evaluationTarget, tenantId, busy, onBusyChange, onNotify, onScenarioCreated, onOpen }: EvaluationOptions) {
+export function useAgentEvaluation({
+  evaluationTarget,
+  tenantId,
+  busy,
+  active,
+  onBusyChange,
+  onNotify,
+  onScenarioCreated,
+  onOpen,
+}: EvaluationOptions) {
   const [seedJob, setSeedJob] = useState<SeedStatus | null>(null);
   const [evalRun, setEvalRun] = useState<EvalRun | null>(null);
   const [evalRuns, setEvalRuns] = useState<EvalRun[]>([]);
@@ -16,6 +36,103 @@ export function useAgentEvaluation({ evaluationTarget, tenantId, busy, onBusyCha
   );
   const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [scenarioLoading, setScenarioLoading] = useState(false);
+  const [seedJobLoading, setSeedJobLoading] = useState(false);
+  const latestSeedRequest = useRef(0);
+  const evaluationPersonaId = evaluationTarget?.personaId;
+
+  useEffect(() => {
+    if (!active || !evaluationPersonaId) return;
+    const requestId = ++latestSeedRequest.current;
+    let current = true;
+    setSeedJobLoading(true);
+    setScenarioError(null);
+
+    void (async () => {
+      try {
+        const scenarios =
+          await agentBuilderService.listScenarios(evaluationPersonaId);
+        const latestScenario = [...scenarios]
+          .sort((first, second) => {
+            const timestamp = (value?: string) => {
+              const parsed = Date.parse(value || '');
+              return Number.isNaN(parsed) ? 0 : parsed;
+            };
+            return timestamp(first.createdAt) - timestamp(second.createdAt);
+          })
+          .pop();
+
+        if (!current || latestSeedRequest.current !== requestId) return;
+        if (!latestScenario) {
+          const personaRuns = await agentBuilderService.listEvalRuns(
+            evaluationPersonaId,
+            tenantId,
+          );
+          if (!current || latestSeedRequest.current !== requestId) return;
+          setSeedJob(null);
+          setEvalRun(null);
+          setScenarioId(null);
+          setSavedScenario(null);
+          setEvalRuns(personaRuns);
+          return;
+        }
+
+        const [scenario, jobs, personaRuns] = await Promise.all([
+          agentBuilderService.getScenario(latestScenario.scenarioId),
+          agentBuilderService.listSeedJobs(latestScenario.scenarioId),
+          agentBuilderService.listEvalRuns(evaluationPersonaId, tenantId),
+        ]);
+        if (!current || latestSeedRequest.current !== requestId) return;
+
+        const latestJobSummary = [...jobs].sort((first, second) => {
+          const timestamp = (job: SeedStatus) => {
+            const parsed = Date.parse(job.createdAt || job.updatedAt || '');
+            return Number.isNaN(parsed) ? 0 : parsed;
+          };
+          return timestamp(second) - timestamp(first);
+        })[0];
+        const seedRuns = latestJobSummary
+          ? await agentBuilderService.listEvalRunsForSeedJob(
+              latestJobSummary.seedJobId,
+            )
+          : [];
+        if (!current || latestSeedRequest.current !== requestId) return;
+        const newestRun = [...seedRuns].sort((first, second) => {
+          const timestamp = (run: EvalRun) => {
+            const parsed = Date.parse(
+              run.createdAt || run.startedAt || run.completedAt || '',
+            );
+            return Number.isNaN(parsed) ? 0 : parsed;
+          };
+          return timestamp(second) - timestamp(first);
+        })[0];
+        const latestJob = latestJobSummary
+          ? await agentBuilderService.getSeedStatus(latestJobSummary.seedJobId)
+          : null;
+        if (!current || latestSeedRequest.current !== requestId) return;
+        setSeedJob(latestJob);
+        setScenarioId(latestScenario.scenarioId);
+        setSavedScenario(scenario);
+        setEvalRuns(personaRuns);
+        setEvalRun(newestRun || null);
+      } catch (error) {
+        if (current && latestSeedRequest.current === requestId)
+          setScenarioError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load the latest seed job.',
+          );
+      } finally {
+        if (current && latestSeedRequest.current === requestId)
+          setSeedJobLoading(false);
+      }
+    })();
+
+    return () => {
+      current = false;
+      if (latestSeedRequest.current === requestId)
+        latestSeedRequest.current += 1;
+    };
+  }, [active, evaluationPersonaId, tenantId]);
   const refreshEvalRuns = useCallback(async (persona: PersonaSummary) => {
     try {
       setEvalRuns(
@@ -33,6 +150,8 @@ export function useAgentEvaluation({ evaluationTarget, tenantId, busy, onBusyCha
 
   const seedSavedScenario = async (id: string) => {
     if (!evaluationTarget || scenarioLoading) return;
+    latestSeedRequest.current += 1;
+    setSeedJobLoading(false);
     onBusyChange(true);
     setScenarioError(null);
     try {
@@ -163,25 +282,75 @@ export function useAgentEvaluation({ evaluationTarget, tenantId, busy, onBusyCha
     return () => clearInterval(timer);
   }, [evalRun?.runId, evalRun?.runStatus]);
 
-
-  const resetSandbox = () => { setSeedJob(null); setEvalRun(null); setScenarioId(null); };
-  const resetScenarioSelection = () => { setSavedScenario(null); setScenarioError(null); setScenarioLoading(false); setScenarioId(null); };
-  const clearScenario = () => { resetSandbox(); setSavedScenario(null); setScenarioError(null); };
-  const reset = () => { clearScenario(); setEvalRuns([]); };
-  const selectScenario = (scenario: ScenarioDetail) => { setSavedScenario(scenario); setScenarioId(scenario.scenarioId); setScenarioError(null); setSeedJob(null); setEvalRun(null); };
-  const scenarioUpdated = (scenario: ScenarioDetail) => { if (scenario.scenarioId === scenarioId) setSavedScenario(scenario); };
-  const createScenario = async (request: Parameters<typeof agentBuilderService.createScenario>[0]) => {
+  const resetSandbox = () => {
+    latestSeedRequest.current += 1;
+    setSeedJobLoading(false);
+    setSeedJob(null);
+    setEvalRun(null);
+    setScenarioId(null);
+  };
+  const resetScenarioSelection = () => {
+    setSavedScenario(null);
+    setScenarioError(null);
+    setScenarioLoading(false);
+    setScenarioId(null);
+  };
+  const clearScenario = () => {
+    resetSandbox();
+    setSavedScenario(null);
+    setScenarioError(null);
+  };
+  const reset = () => {
+    clearScenario();
+    setEvalRuns([]);
+  };
+  const selectScenario = (scenario: ScenarioDetail) => {
+    latestSeedRequest.current += 1;
+    setSeedJobLoading(false);
+    setSavedScenario(scenario);
+    setScenarioId(scenario.scenarioId);
+    setScenarioError(null);
+    setSeedJob(null);
+    setEvalRun(null);
+  };
+  const scenarioUpdated = (scenario: ScenarioDetail) => {
+    if (scenario.scenarioId === scenarioId) setSavedScenario(scenario);
+  };
+  const createScenario = async (
+    request: Parameters<typeof agentBuilderService.createScenario>[0],
+  ) => {
     const scenario = await agentBuilderService.createScenario(request);
     setScenarioId(scenario.scenarioId);
     onScenarioCreated();
-    const blueprint = await agentBuilderService.getScenario(scenario.scenarioId);
-    setSavedScenario(blueprint); setEvalRun(null); onOpen();
+    const blueprint = await agentBuilderService.getScenario(
+      scenario.scenarioId,
+    );
+    setSavedScenario(blueprint);
+    setEvalRun(null);
+    onOpen();
     await seedSavedScenario(scenario.scenarioId);
   };
   return {
-    state: { seedJob, evalRun, evalRuns, scenarioId, savedScenario, scenarioError, scenarioLoading },
-    refreshEvalRuns, seedSavedScenario, submitEvaluation, createScenario,
-    resetSandbox, resetScenarioSelection, clearScenario, reset, selectScenario, scenarioUpdated,
+    state: {
+      seedJob,
+      seedJobLoading,
+      evalRun,
+      evalRuns,
+      scenarioId,
+      savedScenario,
+      scenarioError,
+      scenarioLoading,
+    },
+    refreshEvalRuns,
+    seedSavedScenario,
+    submitEvaluation,
+    createScenario,
+    resetSandbox,
+    resetScenarioSelection,
+    clearScenario,
+    reset,
+    selectScenario,
+    scenarioUpdated,
     reportScenarioError: (message: string | null) => setScenarioError(message),
     reportScenarioLoading: (loading: boolean) => setScenarioLoading(loading),
   };

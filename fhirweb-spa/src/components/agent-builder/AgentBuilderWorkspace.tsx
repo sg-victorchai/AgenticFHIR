@@ -1,19 +1,11 @@
 import { PlatformAssets } from './PlatformAssets';
-import {
-  buildScenarioRequest,
-  revisedScenarioDraft,
-} from './scenarioModel';
+import { buildScenarioRequest, revisedScenarioDraft } from './scenarioModel';
 import { ScenarioEditor } from './ScenarioEditor';
 import { useScenarioDraft } from './useScenarioDraft';
 import { useAgentEvaluation } from './useAgentEvaluation';
 import { AuthoringWorkspace } from './AuthoringWorkspace';
 import { useAgentAuthoring } from './useAgentAuthoring';
-import {
-  Icon,
-  Button,
-  StatusBadge,
-  LifecycleProgress,
-} from './ui';
+import { Icon, Button, StatusBadge, LifecycleProgress } from './ui';
 import { PersonaDrawer } from './PersonaDrawer';
 export { PersonaDrawer } from './PersonaDrawer';
 export { LifecycleProgress } from './ui';
@@ -34,13 +26,8 @@ export {
 import ConfirmationDialog from '../common/ConfirmationDialog';
 import PreviousEvalData from './PreviousEvalData';
 import SeededResourceBrowser from './SeededResourceBrowser';
-import {
-  expectedWriteTypesFromBundle,
-  newScenarioScoring,
-} from './ScenarioScoringEditor';
-import SavedScenarioPicker, {
-  ScenarioBlueprint,
-} from './SavedScenarioPicker';
+import { newScenarioScoring } from './ScenarioScoringEditor';
+import SavedScenarioPicker, { ScenarioBlueprint } from './SavedScenarioPicker';
 import { newCohortGroup } from './EvaluationCohortEditor';
 import TenantTerminologyPage from './TenantTerminologyPage';
 import {
@@ -152,6 +139,7 @@ const AgentBuilderPage: React.FC = () => {
     evaluationTarget,
     tenantId: TENANT_ID,
     busy,
+    active: view === 'evaluations',
     onBusyChange: setBusy,
     onNotify: (kind, text) => notify(kind, text),
     onScenarioCreated: () => {
@@ -162,8 +150,8 @@ const AgentBuilderPage: React.FC = () => {
   });
   const {
     seedJob,
+    seedJobLoading,
     evalRun,
-    evalRuns,
     scenarioId,
     savedScenario,
     scenarioError,
@@ -1174,15 +1162,6 @@ const AgentBuilderPage: React.FC = () => {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {evaluationTarget && !scenarioId && !showScenarioDraft && (
-                      <Button
-                        tone="accent"
-                        onClick={() => scenarioDraft.showEditor(true)}
-                      >
-                        <Icon name="plus" />
-                        Draft new test scenario
-                      </Button>
-                    )}
                     {evaluationTarget && (
                       <Button onClick={returnToEvaluationList}>
                         Back to personas
@@ -1194,11 +1173,113 @@ const AgentBuilderPage: React.FC = () => {
                   </div>
                 </div>
                 {evaluationTarget && (
+                  <SavedScenarioPicker
+                    key={`scenario-picker:${evaluationTarget.personaId}`}
+                    personaId={evaluationTarget.personaId}
+                    refreshKey={scenarioId}
+                    selectedScenarioId={scenarioId || ''}
+                    onLoading={evaluation.reportScenarioLoading}
+                    disabled={
+                      busy ||
+                      ['PENDING', 'SEEDING'].includes(
+                        seedJob?.seedStatus ?? '',
+                      ) ||
+                      ['PENDING', 'RUNNING'].includes(evalRun?.runStatus ?? '')
+                    }
+                    onSelect={(scenario) =>
+                      guardScenarioAction(() => {
+                        evaluation.selectScenario(scenario);
+                        scenarioDraft.showEditor(false);
+                      })
+                    }
+                  />
+                )}
+                {evaluationTarget && savedScenario && (
+                  <section className="space-y-3">
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      Test scenario
+                    </h2>
+                    <ScenarioBlueprint scenario={savedScenario} />
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        disabled={busy || scenarioLoading}
+                        onClick={() => reviseScenario(savedScenario)}
+                      >
+                        Create revised scenario
+                      </Button>
+                      <Button
+                        disabled={
+                          busy ||
+                          scenarioLoading ||
+                          ['PENDING', 'SEEDING'].includes(
+                            seedJob?.seedStatus ?? '',
+                          ) ||
+                          ['PENDING', 'RUNNING'].includes(
+                            evalRun?.runStatus ?? '',
+                          )
+                        }
+                        onClick={() => {
+                          evaluation.clearScenario();
+                          scenarioDraft.showEditor(true);
+                        }}
+                      >
+                        Create a different scenario
+                      </Button>
+                    </div>
+                  </section>
+                )}
+                {evaluationTarget &&
+                  !savedScenario &&
+                  !scenarioId &&
+                  !scenarioLoading &&
+                  !seedJobLoading &&
+                  !showScenarioDraft && (
+                    <section className="rounded-lg border border-slate-200 bg-white p-5">
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        No test scenario yet
+                      </h2>
+                      <p className="mt-1 text-sm text-slate-600">
+                        Create a test scenario to define the cohort and
+                        evaluation criteria.
+                      </p>
+                      <Button
+                        className="mt-3"
+                        tone="accent"
+                        onClick={() => scenarioDraft.showEditor(true)}
+                      >
+                        <Icon name="plus" />
+                        Create test scenario
+                      </Button>
+                    </section>
+                  )}
+                {evaluationTarget &&
+                showScenarioDraft &&
+                !seedJob &&
+                !scenarioId ? (
+                  <ScenarioEditor
+                    evaluationTarget={evaluationTarget}
+                    evaluationDetail={evaluationDetail}
+                    evaluationDetailError={evaluationDetailError}
+                    draft={scenarioDraft.draft}
+                    busy={busy}
+                    onChange={scenarioDraft.update}
+                    onSettingsChange={scenarioDraft.updateSettings}
+                    onChanged={() => scenarioDraft.markChanged(true)}
+                    onSubmit={beginEvaluation}
+                    onCancel={() =>
+                      guardScenarioAction(() => scenarioDraft.showEditor(false))
+                    }
+                  />
+                ) : null}
+                {evaluationTarget && savedScenario && scenarioId && (
                   <PreviousEvalData
-                    key={`seed-history:${evaluationTarget.personaId}`}
+                    key={`seed-history:${evaluationTarget.personaId}:${scenarioId}`}
                     personaId={evaluationTarget.personaId}
                     personaVersion={evaluationTarget.version}
                     tenantId={TENANT_ID}
+                    scenarioId={scenarioId}
+                    scenarioName={savedScenario.scenarioName}
+                    scenarioType={savedScenario.scenarioType}
                     currentSystemPrompt={evaluationDetail?.systemPrompt}
                     canWrite={Boolean(
                       evaluationDetail?.tools?.includes('fhir_mutate') ||
@@ -1207,6 +1288,7 @@ const AgentBuilderPage: React.FC = () => {
                     onScenarioUpdated={(scenario) => {
                       evaluation.scenarioUpdated(scenario);
                     }}
+                    onSeed={(id) => void seedSavedScenario(id)}
                     refreshKey={`${seedJob?.seedJobId || ''}:${seedJob?.seedStatus || ''}:${evalRun?.runId || ''}:${evalRun?.runStatus || ''}`}
                     disabled={
                       busy ||
@@ -1235,27 +1317,6 @@ const AgentBuilderPage: React.FC = () => {
                     }}
                   />
                 )}
-                {evaluationTarget && (
-                  <SavedScenarioPicker
-                    key={`scenario-picker:${evaluationTarget.personaId}`}
-                    personaId={evaluationTarget.personaId}
-                    refreshKey={scenarioId}
-                    onLoading={evaluation.reportScenarioLoading}
-                    disabled={
-                      busy ||
-                      ['PENDING', 'SEEDING'].includes(
-                        seedJob?.seedStatus ?? '',
-                      ) ||
-                      ['PENDING', 'RUNNING'].includes(evalRun?.runStatus ?? '')
-                    }
-                    onSelect={(scenario) =>
-                      guardScenarioAction(() => {
-                        evaluation.selectScenario(scenario);
-                        scenarioDraft.showEditor(false);
-                      })
-                    }
-                  />
-                )}
                 {evaluationTarget && scenarioError && (
                   <p
                     role="alert"
@@ -1264,76 +1325,7 @@ const AgentBuilderPage: React.FC = () => {
                     {scenarioError}
                   </p>
                 )}
-                {evaluationTarget && scenarioId && (
-                  <div className="space-y-3">
-                    {savedScenario && (
-                      <>
-                        <ScenarioBlueprint scenario={savedScenario} />
-                        <Button
-                          disabled={busy || scenarioLoading}
-                          onClick={() => reviseScenario(savedScenario)}
-                        >
-                          Create revised scenario
-                        </Button>
-                      </>
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      {(!seedJob ||
-                        ['FAILED', 'TORN_DOWN'].includes(
-                          seedJob.seedStatus,
-                        )) && (
-                        <Button
-                          disabled={busy || scenarioLoading}
-                          tone="accent"
-                          onClick={() => void seedSavedScenario(scenarioId)}
-                        >
-                          {busy
-                            ? 'Preparing sandbox...'
-                            : scenarioError || seedJob?.seedStatus === 'FAILED'
-                              ? 'Retry seeding'
-                              : 'Seed sandbox'}
-                        </Button>
-                      )}
-                      <Button
-                        disabled={
-                          busy ||
-                          scenarioLoading ||
-                          ['PENDING', 'SEEDING'].includes(
-                            seedJob?.seedStatus ?? '',
-                          ) ||
-                          ['PENDING', 'RUNNING'].includes(
-                            evalRun?.runStatus ?? '',
-                          )
-                        }
-                        onClick={() => {
-                          evaluation.clearScenario();
-                          scenarioDraft.showEditor(true);
-                        }}
-                      >
-                        Create a different scenario
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                {evaluationTarget &&
-                showScenarioDraft &&
-                !seedJob &&
-                !scenarioId ? (
-                  <ScenarioEditor
-                    evaluationTarget={evaluationTarget}
-                    evaluationDetail={evaluationDetail}
-                    evaluationDetailError={evaluationDetailError}
-                    draft={scenarioDraft.draft}
-                    busy={busy}
-                    onChange={scenarioDraft.update}
-                    onSettingsChange={scenarioDraft.updateSettings}
-                    onChanged={() => scenarioDraft.markChanged(true)}
-                    onSubmit={beginEvaluation}
-                    onCancel={() =>
-                      guardScenarioAction(() => scenarioDraft.showEditor(false))
-                    }
-                  />
-                ) : !evaluationTarget ? (
+                {!evaluationTarget ? (
                   <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
                     {personas
                       .filter(
@@ -1381,151 +1373,6 @@ const AgentBuilderPage: React.FC = () => {
                     )}
                   </div>
                 ) : null}
-                {evaluationTarget && seedJob && (
-                  <div className="grid gap-4 xl:grid-cols-2">
-                    {seedJob && (
-                      <article className="rounded-xl border border-slate-200 bg-white p-5">
-                        <div className="flex items-center justify-between">
-                          <h2 className="text-sm font-semibold">
-                            Sandbox seeding
-                          </h2>
-                          <StatusBadge value={seedJob.seedStatus} />
-                        </div>
-                        <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
-                          <div>
-                            <dt className="text-slate-500">Seed job ID</dt>
-                            <dd className="mt-1 break-all font-mono text-slate-800">
-                              {seedJob.seedJobId}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt className="text-slate-500">
-                              Evaluation tenant
-                            </dt>
-                            <dd className="mt-1 break-all font-mono text-slate-800">
-                              {seedJob.evalTenantId}
-                            </dd>
-                          </div>
-                          {(seedJob.patientCount !== undefined ||
-                            seedJob.seededCounts?.Patient !== undefined) && (
-                            <div>
-                              <dt className="text-slate-500">Patients</dt>
-                              <dd className="mt-1 font-semibold">
-                                {seedJob.patientCount ??
-                                  seedJob.seededCounts?.Patient}
-                              </dd>
-                            </div>
-                          )}
-                          {seedJob.seededCounts &&
-                            Object.keys(seedJob.seededCounts).length > 0 && (
-                              <div>
-                                <dt className="text-slate-500">
-                                  Total resources
-                                </dt>
-                                <dd className="mt-1 font-semibold">
-                                  {Object.values(seedJob.seededCounts).reduce(
-                                    (total, count) => total + count,
-                                    0,
-                                  )}
-                                </dd>
-                              </div>
-                            )}
-                        </dl>
-                        {['PENDING', 'SEEDING'].includes(
-                          seedJob.seedStatus,
-                        ) && (
-                          <p
-                            role="status"
-                            className="mt-3 text-xs text-slate-600"
-                          >
-                            Generating sandbox data...
-                          </p>
-                        )}
-                        {seedJob.seedStatus === 'COMPLETED' &&
-                          (!seedJob.seededCounts ||
-                            !Object.keys(seedJob.seededCounts).length) && (
-                            <p className="mt-3 text-xs text-slate-500">
-                              Resource counts were not provided.
-                            </p>
-                          )}
-                        {seedJob.seededCounts && (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {Object.entries(seedJob.seededCounts).map(
-                              ([key, value]) => (
-                                <button
-                                  key={key}
-                                  type="button"
-                                  disabled={
-                                    seedJob.seedStatus !== 'COMPLETED' ||
-                                    value === 0
-                                  }
-                                  aria-label={`Browse seeded ${key} data`}
-                                  onClick={() =>
-                                    setResourceBrowseTarget({
-                                      seedJobId: seedJob.seedJobId,
-                                      resourceType: key,
-                                    })
-                                  }
-                                  className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs text-slate-700 hover:border-cyan-400 hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                  {key}: <b>{value}</b> · Browse
-                                </button>
-                              ),
-                            )}
-                          </div>
-                        )}
-                        {seedJob.errorMessage && (
-                          <p className="mt-3 text-xs text-rose-700">
-                            {seedJob.errorMessage}
-                          </p>
-                        )}
-                        {savedScenario?.scenarioId === scenarioId && (
-                          <div
-                            className={`mt-3 rounded-lg border p-3 text-xs ${expectedWriteTypesFromBundle(savedScenario.expectedWrites).length ? 'border-cyan-200 bg-cyan-50 text-cyan-950' : 'border-amber-200 bg-amber-50 text-amber-950'}`}
-                          >
-                            <span className="font-semibold">
-                              Expected writes for scoring:{' '}
-                            </span>
-                            {expectedWriteTypesFromBundle(
-                              savedScenario.expectedWrites,
-                            ).length
-                              ? `at least one ${expectedWriteTypesFromBundle(savedScenario.expectedWrites).join(', ')} resource. Data Accuracy will be evaluated against this gold bundle.`
-                              : 'not set. Data Accuracy will be neutral for this scenario.'}
-                          </div>
-                        )}
-                        {seedJob.seedStatus === 'COMPLETED' && (
-                          <Button
-                            tone="accent"
-                            className="mt-4"
-                            disabled={
-                              busy ||
-                              !evaluationTarget ||
-                              evalRun?.evalTenantId === seedJob.evalTenantId ||
-                              evalRuns.some(
-                                (run) =>
-                                  run.evalTenantId === seedJob.evalTenantId,
-                              )
-                            }
-                            onClick={() => void submitEvaluation()}
-                          >
-                            <Icon name="play" />
-                            Submit evaluation
-                          </Button>
-                        )}
-                        {evalRun?.evalTenantId === seedJob.evalTenantId && (
-                          <p
-                            role="status"
-                            className="mt-3 text-xs text-slate-600"
-                          >
-                            Evaluation run {evalRun.runStatus.toLowerCase()}.
-                            Results appear in Run History under Previous Eval
-                            Data.
-                          </p>
-                        )}
-                      </article>
-                    )}
-                  </div>
-                )}
               </section>
             )}
 

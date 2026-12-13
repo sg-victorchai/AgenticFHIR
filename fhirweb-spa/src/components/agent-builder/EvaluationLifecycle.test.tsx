@@ -24,6 +24,7 @@ const fixtures = vi.hoisted(() => ({
     personaId: 'eval-persona',
     scenarioName: 'Saved',
     scenarioType: 'AGENT',
+    createdAt: '2026-12-12T10:00:00Z',
   },
   job: {
     seedJobId: 'seed-1',
@@ -36,11 +37,13 @@ vi.mock('../../services/agentBuilderService', () => ({
     listPersonas: vi.fn(async () => [fixtures.persona]),
     listMine: vi.fn(async () => [fixtures.persona]),
     listSessions: vi.fn(async () => []),
-    listScenarios: vi.fn(async () => []),
+    listScenarios: vi.fn(async () => [fixtures.scenario]),
+    listSeedJobs: vi.fn(async () => [fixtures.job]),
     getModels: vi.fn(async () => ({ models: [], defaultModelId: 'test' })),
     getPersona: vi.fn(async () => fixtures.persona),
     getScenario: vi.fn(async () => fixtures.scenario),
     listEvalRuns: vi.fn(async () => []),
+    listEvalRunsForSeedJob: vi.fn(async () => []),
     submitEval: vi.fn(async () => ({ runId: 'run-1' })),
     getEval: vi.fn(async () => ({ runId: 'run-1', runStatus: 'COMPLETED' })),
     seedScenario: vi.fn(async () => fixtures.job),
@@ -51,15 +54,22 @@ vi.mock('../../services/agentBuilderService', () => ({
 vi.mock('./PreviousEvalData', () => ({
   default: ({
     onSubmit,
+    onSeed,
+    scenarioId,
   }: {
     onSubmit: (
       scenario: typeof fixtures.scenario,
       job: typeof fixtures.job,
     ) => Promise<void>;
+    onSeed: (scenarioId: string) => void;
+    scenarioId: string;
   }) => (
-    <button onClick={() => void onSubmit(fixtures.scenario, fixtures.job)}>
-      Reuse sandbox
-    </button>
+    <>
+      <button onClick={() => void onSubmit(fixtures.scenario, fixtures.job)}>
+        Reuse sandbox
+      </button>
+      <button onClick={() => onSeed(scenarioId)}>Retry seeding</button>
+    </>
   ),
 }));
 vi.mock('./SavedScenarioPicker', () => ({
@@ -110,11 +120,6 @@ it('reuses the sandbox with no patient identity and polls until completion', asy
     tenantId: 'default',
     evalTenantId: 'isolated-eval',
   });
-  expect(
-    screen
-      .getByRole('button', { name: 'Submit evaluation' })
-      .hasAttribute('disabled'),
-  ).toBe(true);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
@@ -151,7 +156,7 @@ it('retains a created scenario after seed failure and retries without creating a
   );
   await openEvaluation();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Draft new test scenario' }),
+    screen.getByRole('button', { name: 'Create a different scenario' }),
   );
   fireEvent.change(screen.getByLabelText('Evaluation name'), {
     target: { value: 'HITL cohort' },

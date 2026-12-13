@@ -42,6 +42,9 @@ vi.mock('../../services/agentBuilderService', () => {
         personas.find((persona) => persona.personaId === id),
       ),
       listScenarios: vi.fn(async () => []),
+      getScenario: vi.fn(async () => undefined),
+      listSeedJobs: vi.fn(async () => []),
+      getSeedStatus: vi.fn(async () => undefined),
       listEvalRuns: vi.fn(async () => []),
       listEvalRunsForSeedJob: vi.fn(async () => []),
       getEval: vi.fn(),
@@ -70,9 +73,8 @@ const openScenarioDraft = async () => {
       name: /Open evaluations & previous data/,
     })[0],
   );
-  await screen.findByText('Previous Eval Data');
   fireEvent.click(
-    screen.getByRole('button', { name: 'Draft new test scenario' }),
+    await screen.findByRole('button', { name: 'Create test scenario' }),
   );
   await waitFor(() =>
     expect(screen.queryByText('Loading agent test settings...')).toBeNull(),
@@ -500,7 +502,7 @@ describe('evaluation navigation', () => {
   ])('normalizes backend quality score %s to %s percent', (score, expected) => {
     expect(qualityScoreToPercent(score)).toBe(expected);
   });
-  it('opens on cards and confines seed history and drafting to selected-persona details', async () => {
+  it('offers scenario creation before seed data exists for a selected persona', async () => {
     render(
       <MemoryRouter>
         <AgentBuilderPage />
@@ -508,26 +510,108 @@ describe('evaluation navigation', () => {
     );
     await screen.findByText('First persona');
     fireEvent.click(screen.getAllByRole('button', { name: 'Evaluations' })[0]);
-    expect(screen.queryByText('Previous Eval Data')).toBeNull();
+    expect(screen.queryByText('Seeded data')).toBeNull();
     const cards = screen.getAllByRole('button', {
       name: /Open evaluations & previous data/,
     });
     expect(cards).toHaveLength(2);
     fireEvent.click(cards[0]);
-    expect(await screen.findByText('Previous Eval Data')).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: 'No test scenario yet' }),
+    ).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'First persona' })).toBeTruthy();
     expect(screen.queryByText('New scenario · First persona')).toBeNull();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Draft new test scenario' }),
-    );
-    expect(screen.getByText('New scenario · First persona')).toBeTruthy();
+    const draftButton = screen.getByRole('button', {
+      name: 'Create test scenario',
+    });
+    fireEvent.click(draftButton);
+    const scenarioHeading = screen.getByRole('heading', {
+      name: 'New scenario · First persona',
+    });
+    const scenarioForm = scenarioHeading.closest('form');
+    expect(scenarioForm).toBeTruthy();
+    expect(screen.queryByText('Seeded data')).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Evaluations' })[0]);
-    expect(screen.queryByText('Previous Eval Data')).toBeNull();
+    expect(screen.queryByText('Seeded data')).toBeNull();
     expect(
       screen.getAllByRole('button', {
         name: /Open evaluations & previous data/,
       }),
     ).toHaveLength(2);
+  });
+
+  it('shows the latest scenario before its seeded data and run history', async () => {
+    const olderScenario = {
+      scenarioId: 'scenario-old',
+      personaId: 'persona-0',
+      scenarioName: 'Older scenario',
+      scenarioType: 'AGENT',
+      createdAt: '2026-12-10T10:00:00Z',
+    };
+    const newerScenario = {
+      scenarioId: 'scenario-new',
+      personaId: 'persona-0',
+      scenarioName: 'Newest scenario',
+      scenarioType: 'AGENT',
+      createdAt: '2026-12-12T10:00:00Z',
+    };
+    const newerJob = {
+      seedJobId: 'seed-new',
+      evalTenantId: 'tenant-new',
+      seedStatus: 'COMPLETED',
+      createdAt: '2026-12-12T10:00:00Z',
+      seededCounts: { Patient: 5 },
+    };
+    vi.mocked(agentBuilderService.listScenarios).mockResolvedValue([
+      olderScenario,
+      newerScenario,
+    ]);
+    vi.mocked(agentBuilderService.listSeedJobs).mockResolvedValue([newerJob]);
+    vi.mocked(agentBuilderService.getSeedStatus).mockResolvedValueOnce(
+      newerJob,
+    );
+    vi.mocked(agentBuilderService.getScenario)
+      .mockResolvedValueOnce({ ...newerScenario, expectedWrites: {} })
+      .mockResolvedValueOnce({ ...newerScenario, expectedWrites: {} });
+
+    render(
+      <MemoryRouter>
+        <AgentBuilderPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('First persona');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Evaluations' })[0]);
+    fireEvent.click(
+      screen.getAllByRole('button', {
+        name: /Open evaluations & previous data/,
+      })[0],
+    );
+
+    const scenarioSelect = await screen.findByLabelText('Test scenario');
+    expect(scenarioSelect).toHaveValue('scenario-new');
+    const scenarioHeading = screen.getByRole('heading', {
+      name: 'Test scenario',
+    });
+    const seedHeading = await screen.findByRole('heading', {
+      name: 'Seeded data',
+    });
+    const runHeading = await screen.findByRole('heading', {
+      name: 'Run History',
+    });
+    expect(
+      scenarioHeading.compareDocumentPosition(seedHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      seedHeading.compareDocumentPosition(runHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(agentBuilderService.listSeedJobs).toHaveBeenCalledWith(
+      'scenario-new',
+    );
+    expect(
+      screen.queryByRole('heading', { name: 'Sandbox seeding' }),
+    ).toBeNull();
   });
 
   it('shows the forked draft in the owned-persona list after forking', async () => {

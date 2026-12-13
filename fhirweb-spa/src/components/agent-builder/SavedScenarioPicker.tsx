@@ -9,12 +9,19 @@ import { expectedWriteTypesFromBundle } from './ScenarioScoringEditor';
 const SavedScenarioPicker: React.FC<{
   personaId: string;
   refreshKey: string | null;
+  selectedScenarioId: string;
   disabled: boolean;
   onLoading: (loading: boolean) => void;
   onSelect: (scenario: ScenarioDetail) => void;
-}> = ({ personaId, refreshKey, disabled, onLoading, onSelect }) => {
+}> = ({
+  personaId,
+  refreshKey,
+  selectedScenarioId,
+  disabled,
+  onLoading,
+  onSelect,
+}) => {
   const [scenarios, setScenarios] = useState<ScenarioSummary[]>([]);
-  const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -28,7 +35,16 @@ const SavedScenarioPicker: React.FC<{
       .listScenarios(personaId)
       .then(
         (items) => {
-          if (active) setScenarios(items);
+          if (active)
+            setScenarios(
+              [...items].sort((first, second) => {
+                const timestamp = (value?: string) => {
+                  const parsed = Date.parse(value || '');
+                  return Number.isNaN(parsed) ? 0 : parsed;
+                };
+                return timestamp(second.createdAt) - timestamp(first.createdAt);
+              }),
+            );
         },
         (failure: unknown) => {
           if (active)
@@ -49,7 +65,6 @@ const SavedScenarioPicker: React.FC<{
   }, [personaId, refreshKey, refresh]);
 
   const loadScenario = async (id: string) => {
-    setSelectedId(id);
     if (!id) return;
     const current = ++requestId.current;
     setLoading(true);
@@ -77,15 +92,15 @@ const SavedScenarioPicker: React.FC<{
     <section className="rounded-lg border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 text-xs font-medium text-slate-700">
-          Reuse a saved evaluation
+          Test scenario
           <select
-            value={selectedId}
+            value={selectedScenarioId}
             disabled={disabled || loading}
             onChange={(event) => void loadScenario(event.target.value)}
             className="mt-2 w-full rounded-md border border-slate-200 px-3 py-2 text-sm"
           >
             <option value="" disabled>
-              {loading ? 'Loading scenarios...' : 'Select a saved scenario'}
+              {loading ? 'Loading scenarios...' : 'Select a test scenario'}
             </option>
             {scenarios.map((scenario) => (
               <option key={scenario.scenarioId} value={scenario.scenarioId}>
@@ -110,11 +125,11 @@ const SavedScenarioPicker: React.FC<{
           {error}
         </p>
       )}
-      {error && selectedId && (
+      {error && selectedScenarioId && (
         <button
           type="button"
           disabled={disabled || loading}
-          onClick={() => void loadScenario(selectedId)}
+          onClick={() => void loadScenario(selectedScenarioId)}
           className="mt-2 text-xs text-cyan-700"
         >
           Retry loading details
@@ -122,7 +137,7 @@ const SavedScenarioPicker: React.FC<{
       )}
       {!loading && !error && !scenarios.length && (
         <p className="mt-2 text-xs text-slate-500">
-          No saved scenarios for this persona yet.
+          No test scenarios for this persona yet.
         </p>
       )}
     </section>

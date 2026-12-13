@@ -377,7 +377,7 @@ describe('PreviousEvalData', () => {
     );
   });
 
-  it('loads scenario scoring and cohort details on request', async () => {
+  it('keeps the scenario definition in the scenario stage instead of duplicating it with seed history', async () => {
     vi.mocked(agentBuilderService.getScenario).mockResolvedValue({
       ...scenario,
       seedSpec: {
@@ -398,14 +398,14 @@ describe('PreviousEvalData', () => {
         onSubmit={vi.fn()}
       />,
     );
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'View scenario details' }),
-    );
-    expect(await screen.findByText('Scenario definition')).toBeTruthy();
-    expect(screen.getByText('Seed specification')).toBeTruthy();
-    expect(screen.getByText('Conversation script')).toBeTruthy();
-    expect(screen.getByText('Response criteria')).toBeTruthy();
-    expect(screen.getByText('Expected query patterns')).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: 'Seeded data' }),
+    ).toBeTruthy();
+    expect(screen.queryByText('Scenario definition')).toBeNull();
+    expect(screen.queryByText('Seed specification')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'View scenario details' }),
+    ).toBeNull();
   });
 
   it('requires viewing a completed run before teardown and marks the job torn down', async () => {

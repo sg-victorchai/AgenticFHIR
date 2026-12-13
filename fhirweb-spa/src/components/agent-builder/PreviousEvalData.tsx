@@ -263,9 +263,13 @@ const PreviousEvalData: React.FC<{
   personaId: string;
   personaVersion?: string;
   tenantId?: string;
+  scenarioId?: string;
+  scenarioName?: string;
+  scenarioType?: string;
   currentSystemPrompt?: string;
   canWrite?: boolean;
   onScenarioUpdated?: (scenario: ScenarioDetail) => void;
+  onSeed?: (scenarioId: string) => void;
   refreshKey: string;
   disabled: boolean;
   submittedTenantId?: string;
@@ -275,9 +279,13 @@ const PreviousEvalData: React.FC<{
   personaId,
   personaVersion = '',
   tenantId = '',
+  scenarioId,
+  scenarioName = 'Test scenario',
+  scenarioType = '',
   currentSystemPrompt,
   canWrite = false,
   onScenarioUpdated,
+  onSeed,
   refreshKey,
   disabled,
   submittedTenantId,
@@ -353,7 +361,16 @@ const PreviousEvalData: React.FC<{
     setError(null);
     void (async () => {
       try {
-        const scenarios = await agentBuilderService.listScenarios(personaId);
+        const scenarios = scenarioId
+          ? [
+              {
+                scenarioId,
+                personaId,
+                scenarioName,
+                scenarioType,
+              },
+            ]
+          : await agentBuilderService.listScenarios(personaId);
         const histories = await Promise.all(
           scenarios.map(async (scenario) => {
             const jobs = await agentBuilderService.listSeedJobs(
@@ -394,7 +411,7 @@ const PreviousEvalData: React.FC<{
       active = false;
       requestId.current += 1;
     };
-  }, [personaId, refreshKey, refresh]);
+  }, [personaId, scenarioId, scenarioName, scenarioType, refreshKey, refresh]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -843,17 +860,36 @@ const PreviousEvalData: React.FC<{
   return (
     <section className="border-y border-slate-200 py-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-900">
-          Previous Eval Data
-        </h2>
-        <button
-          type="button"
-          className={buttonClass}
-          disabled={loading || disabled || submitting}
-          onClick={() => setRefresh((value) => value + 1)}
-        >
-          Refresh seed jobs
-        </button>
+        <h2 className="text-sm font-semibold text-slate-900">Seeded data</h2>
+        <div className="flex flex-wrap gap-2">
+          {onSeed &&
+            !loading &&
+            (!items.length ||
+              ['FAILED', 'TORN_DOWN'].includes(
+                selected?.job.seedStatus || '',
+              )) && (
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={disabled || submitting}
+                onClick={() =>
+                  onSeed(scenarioId || selected?.scenario.scenarioId || '')
+                }
+              >
+                {selected?.job.seedStatus === 'FAILED'
+                  ? 'Retry seeding'
+                  : 'Seed sandbox'}
+              </button>
+            )}
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={loading || disabled || submitting}
+            onClick={() => setRefresh((value) => value + 1)}
+          >
+            Refresh seed jobs
+          </button>
+        </div>
       </div>
       {loading && (
         <p role="status" className="mt-3 text-sm text-slate-500">
@@ -1106,59 +1142,21 @@ const PreviousEvalData: React.FC<{
                   {scenarioError}
                 </p>
               )}
-              {scenarioDetail && (
-                <section className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <h3 className="text-sm font-semibold">Scenario definition</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {scenarioDetail.scenarioName} · {scenarioDetail.scenarioId}
-                  </p>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    {(
-                      [
-                        ['Seed specification', scenarioDetail.seedSpec],
-                        [
-                          'Conversation script',
-                          scenarioDetail.conversationScript,
-                        ],
-                        ['Response criteria', scenarioDetail.responseCriteria],
-                        ['Expected writes', scenarioDetail.expectedWrites],
-                        [
-                          'Expected query patterns',
-                          scenarioDetail.expectedQueryPatterns,
-                        ],
-                        ['HITL simulation', scenarioDetail.hitlSimConfig],
-                        [
-                          'HITL strategy gold sets',
-                          scenarioDetail.hitlStrategyGoldSets,
-                        ],
-                      ] as const
-                    ).map(([label, content]) => (
-                      <details
-                        key={label}
-                        className="rounded border border-slate-200 bg-white p-2"
-                      >
-                        <summary className="cursor-pointer text-xs font-medium">
-                          {label}
-                        </summary>
-                        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px]">
-                          {content == null
-                            ? 'Not provided.'
-                            : JSON.stringify(content, null, 2)}
-                        </pre>
-                      </details>
-                    ))}
-                  </div>
-                  {(canWrite || scenarioDetail.expectedWrites) && (
-                    <ExpectedWritesEditor
-                      scenario={scenarioDetail}
-                      onUpdated={(updated) => {
-                        setScenarioDetail(updated);
-                        onScenarioUpdated?.(updated);
-                      }}
-                    />
-                  )}
-                </section>
-              )}
+              {scenarioDetail &&
+                (canWrite || scenarioDetail.expectedWrites) && (
+                  <section className="rounded-lg border border-slate-200 bg-white p-3">
+                    <h3 className="text-sm font-semibold">Scoring baseline</h3>
+                    {(canWrite || scenarioDetail.expectedWrites) && (
+                      <ExpectedWritesEditor
+                        scenario={scenarioDetail}
+                        onUpdated={(updated) => {
+                          setScenarioDetail(updated);
+                          onScenarioUpdated?.(updated);
+                        }}
+                      />
+                    )}
+                  </section>
+                )}
               {runsLoading && (
                 <p role="status" className="text-xs text-slate-500">
                   Loading runs for this seed job...
