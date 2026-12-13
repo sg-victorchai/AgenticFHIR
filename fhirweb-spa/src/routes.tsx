@@ -1,43 +1,66 @@
-import React from 'react';
+import React, { lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { RootState } from './store';
 import { hasRealmRole } from './services/auth/oidc';
-import LoginPage from './pages/LoginPage';
-import RoleSelectionPage from './pages/RoleSelectionPage';
-import PatientQueuePage from './pages/PatientQueuePage';
-import PatientPage from './pages/PatientPage';
-import PatientSearchPage from './pages/PatientSearchPage';
-import CarePlanPage from './pages/CarePlanPage';
-import ObservationPage from './pages/ObservationPage';
-import MedicationRequestPage from './pages/MedicationRequestPage';
-import EncounterPage from './pages/EncounterPage';
-import { EventMonitorPage } from './pages/EventMonitorPage';
-import { WebhookManagementPage } from './pages/WebhookManagementPage';
-import VisitRegistrationPage from './pages/clinical/VisitRegistrationPage';
-import PsaTriagePage from './pages/clinical/PsaTriagePage';
-import ClinicalConsultPage from './pages/clinical/ClinicalConsultPage';
-import ConsultNoteDetailPage from './pages/clinical/ConsultNoteDetailPage';
-import PatientRecordsRoleRoute from './pages/PatientRecordsRoleRoute';
-import PatientPortalPage from './pages/PatientPortalPage';
-import CareCoordinatorPage from './pages/CareCoordinatorPage';
-import MissionHistoryPage from './pages/MissionHistoryPage';
-// CRUD components
-import CarePlanCrudPage from './pages/crud/CarePlanCrudPage';
-import ObservationCrudPage from './pages/crud/ObservationCrudPage';
-import MedicationRequestCrudPage from './pages/crud/MedicationRequestCrudPage';
-import EncounterCrudPage from './pages/crud/EncounterCrudPage';
-import PatientCrudPage from './pages/crud/PatientCrudPage';
-import NotFound from './pages/NotFound';
-import LaunchPage from './pages/LaunchPage';
-import AuthCallbackPage from './pages/AuthCallbackPage';
-import SilentRenewPage from './pages/SilentRenewPage';
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const RoleSelectionPage = lazy(() => import('./pages/RoleSelectionPage'));
+const PatientQueuePage = lazy(() => import('./pages/PatientQueuePage'));
+const PatientPage = lazy(() => import('./pages/PatientPage'));
+const PatientSearchPage = lazy(() => import('./pages/PatientSearchPage'));
+const CarePlanPage = lazy(() => import('./pages/CarePlanPage'));
+const ObservationPage = lazy(() => import('./pages/ObservationPage'));
+const MedicationRequestPage = lazy(
+  () => import('./pages/MedicationRequestPage'),
+);
+const EncounterPage = lazy(() => import('./pages/EncounterPage'));
+const EventMonitorPage = lazy(() =>
+  import('./pages/EventMonitorPage').then((module) => ({
+    default: module.EventMonitorPage,
+  })),
+);
+const WebhookManagementPage = lazy(() =>
+  import('./pages/WebhookManagementPage').then((module) => ({
+    default: module.WebhookManagementPage,
+  })),
+);
+const VisitRegistrationPage = lazy(
+  () => import('./pages/clinical/VisitRegistrationPage'),
+);
+const PsaTriagePage = lazy(() => import('./pages/clinical/PsaTriagePage'));
+const ClinicalConsultPage = lazy(
+  () => import('./pages/clinical/ClinicalConsultPage'),
+);
+const ConsultNoteDetailPage = lazy(
+  () => import('./pages/clinical/ConsultNoteDetailPage'),
+);
+const PatientRecordsRoleRoute = lazy(
+  () => import('./pages/PatientRecordsRoleRoute'),
+);
+const PatientPortalPage = lazy(() => import('./pages/PatientPortalPage'));
+const CareCoordinatorPage = lazy(() => import('./pages/CareCoordinatorPage'));
+const MissionHistoryPage = lazy(() => import('./pages/MissionHistoryPage'));
+const CarePlanCrudPage = lazy(() => import('./pages/crud/CarePlanCrudPage'));
+const ObservationCrudPage = lazy(
+  () => import('./pages/crud/ObservationCrudPage'),
+);
+const MedicationRequestCrudPage = lazy(
+  () => import('./pages/crud/MedicationRequestCrudPage'),
+);
+const EncounterCrudPage = lazy(() => import('./pages/crud/EncounterCrudPage'));
+const PatientCrudPage = lazy(() => import('./pages/crud/PatientCrudPage'));
+const NotFound = lazy(() => import('./pages/NotFound'));
+const LaunchPage = lazy(() => import('./pages/LaunchPage'));
+const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
+const SilentRenewPage = lazy(() => import('./pages/SilentRenewPage'));
 import RoleGuard from './components/common/RoleGuard';
 import { isSMARTContext } from './services/fhir/smartClient';
-import AgentBuilderPage from './pages/AgentBuilderPage';
-import InformationPage from './pages/InformationPage';
-import DataAssetsPage from './pages/DataAssetsPage';
-import WorkflowApprovalsPage from './pages/WorkflowApprovalsPage';
+const AgentBuilderPage = lazy(() => import('./pages/AgentBuilderPage'));
+const InformationPage = lazy(() => import('./pages/InformationPage'));
+const DataAssetsPage = lazy(() => import('./pages/DataAssetsPage'));
+const WorkflowApprovalsPage = lazy(
+  () => import('./pages/WorkflowApprovalsPage'),
+);
 import { useAssignedRoles } from './hooks/useAssignedRoles';
 
 export const AgentBuilderRoute: React.FC<{ children?: React.ReactNode }> = ({

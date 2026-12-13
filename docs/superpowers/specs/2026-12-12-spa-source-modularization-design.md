@@ -35,19 +35,19 @@ Completed first-pass refactors:
 - **Shared controller presentation:** FHIR write preview, cross-resource rule checks, sandbox test result details, and agent conversation transcript rendering are extracted into typed components with focused tests. Their parent controllers continue to own service calls and stateful lifecycles.
 - **Service Builder:** pure-model and view boundaries are extracted for catalog workflow derivation, change-set display metadata, workflow fields, onboarding transcript/phase/session handling, and catalog/change-set/sandbox presentation. Onboarding session lifecycle, workflow save/read-back, workflow assignment state/actions, review actions, stage marking, item removal/scope, discard preparation/execution, configured-asset loading/disable, and Data Assets catalog loading have focused hooks.
 - **Focused Priority C/D follow-ups:** Data Assets catalog loading, Agent response content and HITL panel presentation, and configured-asset workflow assignment behavior are extracted into tested hooks/components. Their parent pages/controllers retain navigation, orchestration, and mutation ownership.
+- **Production bundle size:** `routes.tsx` now uses `React.lazy` for route-level pages, reusing the existing `Suspense` boundary in `App.tsx`. This keeps infrequently used screens out of the initial application entry and loads them when their routes are visited. `vite.config.ts` groups shared React, router, Redux, FHIR-client, and TanStack Query dependencies into named vendor chunks so no emitted chunk exceeds Vite's 500 kB advisory threshold. The build output changed from one 1,714.58 kB JavaScript entry chunk to a 123.19 kB entry chunk (31.61 kB gzip); the largest route chunk is Data Assets at 338.46 kB (85.32 kB gzip). Vendor chunks are also below the threshold (largest: React at 142.98 kB). This is chunk-level splitting; shared vendor dependencies required by the app shell remain shared runtime dependencies.
 
 In progress:
 
 - **Stateful controller ownership:** `ConfiguredAssetsCatalog` retains tab/view navigation and workflow assignment dialog presentation. `ServiceChangeSetWorkspace` retains readiness validation, discard confirmation presentation, selection, and reload coordination. `AgentConversationModal` retains patient-context orchestration and HITL state/submission integration.
 - **Formatter composition:** `AgentResponseFormatter` retains response dispatch and linked-resource-to-dialog composition; extracted components own response-type rendering and resource fetch/edit/save and permission presentation.
 - **Lint setup:** Outstanding. `npm run lint` fails because the workspace ESLint configuration extends `airbnb`, but `eslint-config-airbnb` is not installed or declared in the SPA package.
-- **Validation:** latest full SPA test run passed 827 tests with no failures; production build and workspace diagnostics passed. Vite still reports the existing large-chunk advisory.
+- **Validation:** latest full SPA test run passed 829 tests with no failures. `npm run build` succeeds without the large-chunk advisory; no emitted JavaScript chunk exceeds 500 kB.
 
 Pending from the inventory:
 
 - Review CRUD characterization results and extract additional shared behavior only if a real, stable lifecycle boundary is demonstrated; do not introduce a generic CRUD abstraction without evidence.
 - Treat Priority C dashboard, operational, and already-cohesive resource pages as opportunistic only; do not split them without a concrete behavior boundary.
-- Resolve the production bundle size advisory: `vite build` succeeds, but the main JavaScript chunk exceeds Vite's 500 kB warning threshold. Assess code splitting or manual chunking and verify runtime behavior.
 - Restore a working ESLint setup by declaring/installing the intended Airbnb config (and any required peer configs), or deliberately replace the inherited preset; then run lint and address resulting diagnostics.
 
 ## 2. Current Structure and Constraints
