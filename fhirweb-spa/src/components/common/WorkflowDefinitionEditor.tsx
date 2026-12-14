@@ -1,12 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   readWorkflowDefinition,
-  saveWorkflowDefinition,
   type WorkflowObject,
 } from '../../services/workflowEditorService';
 import WorkflowOverview from './WorkflowOverview';
 import ConfirmationDialog from './ConfirmationDialog';
-import FhirWriteEditor, { fhirWriteProblems } from './FhirWriteEditor';
+import WorkflowStageFields from '../service-builder/WorkflowStageFields';
+import WorkflowConditionalRoutes from '../service-builder/WorkflowConditionalRoutes';
+import WorkflowWrites from '../service-builder/WorkflowWrites';
+import WorkflowActionFields from '../service-builder/WorkflowActionFields';
+import WorkflowApprovalFields from '../service-builder/WorkflowApprovalFields';
+import {
+  isObject,
+  isObjectArray,
+  isString,
+  withoutServerVersion,
+} from '../service-builder/workflowModel';
+import { useWorkflowDefinitionSave } from '../service-builder/useWorkflowDefinitionSave';
 import {
   listOperationGroups,
   type OperationGroupSummary,
@@ -20,200 +30,6 @@ type Props = {
   onChanged?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 };
-
-const isObject = (value: unknown): value is WorkflowObject =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
-const isString = (value: unknown) =>
-  value === undefined || typeof value === 'string';
-const isObjectArray = (value: unknown): value is WorkflowObject[] =>
-  Array.isArray(value) && value.every(isObject);
-const same = (left: unknown, right: unknown): boolean => {
-  if (Array.isArray(left))
-    return (
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((item, index) => same(item, right[index]))
-    );
-  if (isObject(left))
-    return (
-      isObject(right) &&
-      Object.keys(left).every(
-        (key) => key in right && same(left[key], right[key]),
-      )
-    );
-  return left === right;
-};
-const retained = (
-  original: unknown,
-  edited: unknown,
-  actual: unknown,
-): boolean => {
-  if (Array.isArray(edited)) return same(edited, actual);
-  if (isObject(edited) && isObject(original)) {
-    return [
-      ...new Set([...Object.keys(original), ...Object.keys(edited)]),
-    ].every((key) => {
-      if (!(key in edited)) return !isObject(actual) || !(key in actual);
-      return retained(
-        original[key],
-        edited[key],
-        isObject(actual) ? actual[key] : undefined,
-      );
-    });
-  }
-  return same(edited, actual);
-};
-
-const withoutServerVersion = (workflow: WorkflowObject): WorkflowObject => {
-  const copy = structuredClone(workflow);
-  if (isObjectArray(copy.stage)) {
-    for (const stage of copy.stage) {
-      if (stage.stageExpression === '') delete stage.stageExpression;
-    }
-  }
-  if (isObject(copy.meta)) {
-    delete copy.meta.versionId;
-    delete copy.meta.lastUpdated;
-    if (!Object.keys(copy.meta).length) delete copy.meta;
-  }
-  return copy;
-};
-
-function validation(workflow: WorkflowObject): string[] {
-  if (!isObjectArray(workflow.stage))
-    return [
-      'Stages cannot be edited because their structure is not supported.',
-    ];
-  const stages = workflow.stage;
-  const errors: string[] = [];
-  const ids = stages.map((stage) =>
-    typeof stage.stageId === 'string' ? stage.stageId.trim() : '',
-  );
-  if (ids.some((id) => !id)) errors.push('Every stage needs an ID.');
-  if (new Set(ids).size !== ids.length)
-    errors.push('Stage IDs must be unique.');
-  const actionIds: string[] = [];
-  for (const stage of stages) {
-    if (stage.stageType === 'approval') {
-      const approval = isObject(stage.approvalConfig)
-        ? stage.approvalConfig
-        : {};
-      const assignedTo = approval.assignedTo;
-      const onDeadline =
-        typeof approval.onDeadline === 'string'
-          ? approval.onDeadline.toLowerCase()
-          : '';
-      for (const [field, label] of [
-        ['toStage', 'approval'],
-        ['rejectStage', 'rejection'],
-      ] as const) {
-        if (
-          typeof approval[field] !== 'string' ||
-          !ids.includes(approval[field] as string)
-        )
-          errors.push(
-            `The approval ${label} destination must be an existing stage.`,
-          );
-        else if (approval[field] === stage.stageId)
-          errors.push(
-            `The approval ${label} destination must leave the approval stage.`,
-          );
-      }
-      if (
-        !(
-          (typeof assignedTo === 'string' && Boolean(assignedTo.trim())) ||
-          (isObject(assignedTo) &&
-            ['source', 'value'].some((key) => {
-              const value = assignedTo[key];
-              return typeof value === 'string' && Boolean(value.trim());
-            }))
-        ) &&
-        (!isString(approval.group) || !approval.group?.trim())
-      )
-        errors.push(
-          'An approval stage needs an assigned user or approval group.',
-        );
-      if (
-        onDeadline === 'escalate' &&
-        (typeof approval.escalateTo !== 'string' || !approval.escalateTo.trim())
-      )
-        errors.push(
-          'An escalation target is required when the deadline action is Escalate.',
-        );
-      if (
-        onDeadline === 'auto-reject' &&
-        (typeof approval.onDeadlineActionId !== 'string' ||
-          !(
-            isObjectArray(stage.action) &&
-            stage.action.some(
-              (action) => action.actionId === approval.onDeadlineActionId,
-            )
-          ))
-      )
-        errors.push(
-          'Select an action on this stage for automatic deadline rejection.',
-        );
-      if (
-        approval.deadlineDuration !== undefined &&
-        (typeof approval.deadlineDuration !== 'string' ||
-          !/^P(?=\d|T\d)(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?$/.test(
-            approval.deadlineDuration,
-          ))
-      )
-        errors.push(
-          'Approval deadline must be an ISO 8601 duration, such as P7D or PT4H.',
-        );
-    }
-    if (stage.action !== undefined && !isObjectArray(stage.action)) {
-      errors.push('An action list has an unsupported structure.');
-      continue;
-    }
-    for (const action of (stage.action as WorkflowObject[] | undefined) || []) {
-      if (typeof action.actionId === 'string')
-        actionIds.push(action.actionId.trim());
-      else if (action.actionType === 'transition') actionIds.push('');
-      if (action.actionType !== 'transition') continue;
-      if (isObjectArray(action.relatedWrites)) {
-        for (const write of action.relatedWrites) {
-          for (const problem of fhirWriteProblems(write))
-            errors.push(
-              `Transition ${String(action.actionId || '')}: ${problem}`,
-            );
-        }
-      }
-      if (typeof action.toStage !== 'string' || !ids.includes(action.toStage))
-        errors.push(
-          `Transition ${String(action.actionId || '')} needs an existing target stage.`,
-        );
-      if (Array.isArray(action.conditionalToStage)) {
-        for (const route of action.conditionalToStage) {
-          if (!isObject(route)) {
-            errors.push(
-              `Transition ${String(action.actionId || '')} has an unsupported conditional route.`,
-            );
-            continue;
-          }
-          if (typeof route.toStage !== 'string' || !ids.includes(route.toStage))
-            errors.push(
-              `Transition ${String(action.actionId || '')} has a missing conditional target.`,
-            );
-          if (isObjectArray(route.relatedWrites)) {
-            for (const write of route.relatedWrites) {
-              for (const problem of fhirWriteProblems(write))
-                errors.push(
-                  `Conditional route ${String(route.toStage || '')}: ${problem}`,
-                );
-            }
-          }
-        }
-      }
-    }
-  }
-  if (actionIds.some((id) => !id)) errors.push('Every transition needs an ID.');
-  if (new Set(actionIds).size !== actionIds.length)
-    errors.push('Action IDs must be unique.');
-  return [...new Set(errors)];
-}
 
 const inputClass = 'mt-1 block w-full rounded border border-slate-300 p-2';
 const buttonClass =
@@ -229,9 +45,6 @@ export default function WorkflowDefinitionEditor({
 }: Props) {
   const [workflow, setWorkflow] = useState<WorkflowObject | null>(null);
   const [original, setOriginal] = useState<WorkflowObject | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [loadedScope, setLoadedScope] = useState('');
   const [selectedStage, setSelectedStage] = useState(0);
   const [mobileView, setMobileView] = useState<'overview' | 'edit'>('overview');
@@ -250,10 +63,26 @@ export default function WorkflowDefinitionEditor({
   const [assigneeMode, setAssigneeMode] = useState<'user' | 'fhirpath'>('user');
   const [confirmExit, setConfirmExit] = useState(false);
   const scope = JSON.stringify([changeSetId, workflowId]);
-  const scopeRef = useRef(scope);
-  const generation = useRef(0);
-  scopeRef.current = scope;
   const editable = canEdit && !!changeSetId?.trim();
+  const {
+    isSaving: busy,
+    error,
+    notice,
+    setError,
+    setNotice,
+    save: saveWorkflow,
+  } = useWorkflowDefinitionSave({
+    changeSetId,
+    workflowId,
+    canEdit: editable,
+    scope,
+    ready: loadedScope === scope,
+    onChanged,
+    onSaved: (saved) => {
+      setWorkflow(saved);
+      setOriginal(saved);
+    },
+  });
   const selectedStageValue = isObjectArray(workflow?.stage)
     ? workflow.stage[selectedStage]
     : undefined;
@@ -285,13 +114,9 @@ export default function WorkflowDefinitionEditor({
 
   useEffect(() => {
     let active = true;
-    generation.current += 1;
     setWorkflow(null);
     setOriginal(null);
     setLoadedScope('');
-    setBusy(false);
-    setError('');
-    setNotice('');
     setSelectedStage(0);
     setMobileView('overview');
     setPendingTransition(null);
@@ -301,7 +126,6 @@ export default function WorkflowDefinitionEditor({
       setError('A service change set is required.');
       return () => {
         active = false;
-        generation.current += 1;
       };
     }
     void readWorkflowDefinition(changeSetId, workflowId)
@@ -321,7 +145,6 @@ export default function WorkflowDefinitionEditor({
       });
     return () => {
       active = false;
-      generation.current += 1;
     };
   }, [changeSetId, workflowId, scope]);
 
@@ -409,59 +232,9 @@ export default function WorkflowDefinitionEditor({
     setSelectedStage(newIndex);
     setMobileView('edit');
   };
-  const save = async (event: React.FormEvent) => {
+  const save = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editable || busy || !workflow || !original || loadedScope !== scope)
-      return;
-    const errors = validation(workflow);
-    if (errors.length) {
-      setError(errors.join(' '));
-      return;
-    }
-    const requestGeneration = generation.current;
-    const isCurrent = () =>
-      scopeRef.current === scope && generation.current === requestGeneration;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await saveWorkflowDefinition(changeSetId, workflowId, canEdit, workflow);
-      onChanged?.();
-      if (!isCurrent()) return;
-      try {
-        const actual = await readWorkflowDefinition(changeSetId, workflowId);
-        if (!isCurrent()) return;
-        if (
-          !retained(
-            withoutServerVersion(original),
-            withoutServerVersion(workflow),
-            withoutServerVersion(actual),
-          )
-        )
-          setNotice(
-            'Warning: the server did not retain all changed fields. Inspect the saved workflow before continuing.',
-          );
-        else {
-          setNotice('Workflow definition saved to the change set.');
-          setWorkflow(actual);
-          setOriginal(actual);
-        }
-      } catch (failure) {
-        if (!isCurrent()) return;
-        setNotice(
-          `Warning: the workflow was saved, but read-back failed: ${failure instanceof Error ? failure.message : 'Unable to read workflow.'}`,
-        );
-      }
-    } catch (failure) {
-      if (isCurrent())
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Unable to save workflow.',
-        );
-    } finally {
-      if (isCurrent()) setBusy(false);
-    }
+    if (workflow && original) void saveWorkflow(workflow, original);
   };
 
   return (
@@ -586,75 +359,27 @@ export default function WorkflowDefinitionEditor({
                             ? stage.label
                             : String(stage.stageId || 'New stage')}
                         </legend>
-                        <label className="block text-sm">
-                          Stage ID
-                          <input
-                            className={inputClass}
-                            value={
-                              typeof stage.stageId === 'string'
-                                ? stage.stageId
-                                : ''
-                            }
-                            readOnly
-                          />
-                        </label>
-                        <label className="block text-sm">
-                          Stage label
-                          <input
-                            className={inputClass}
-                            value={
-                              typeof stage.label === 'string' ? stage.label : ''
-                            }
-                            disabled={!isString(stage.label)}
-                            onChange={(event) =>
-                              updateStage(stageIndex, (item) => {
-                                item.label = event.target.value;
-                              })
-                            }
-                          />
-                        </label>
-                        <label className="block text-sm">
-                          Recognition expression
-                          <textarea
-                            className={inputClass}
-                            value={
-                              typeof stage.stageExpression === 'string'
-                                ? stage.stageExpression
-                                : ''
-                            }
-                            disabled={!isString(stage.stageExpression)}
-                            onChange={(event) =>
-                              updateStage(stageIndex, (item) => {
-                                item.stageExpression = event.target.value;
-                              })
-                            }
-                          />
-                        </label>
-                        <label className="block text-sm">
-                          <input
-                            type="checkbox"
-                            checked={
-                              isObject(stage.uiHint) &&
-                              stage.uiHint.terminal === true
-                            }
-                            disabled={
-                              (stage.uiHint !== undefined &&
-                                !isObject(stage.uiHint)) ||
-                              (isObject(stage.uiHint) &&
-                                stage.uiHint.terminal !== undefined &&
-                                typeof stage.uiHint.terminal !== 'boolean')
-                            }
-                            onChange={(event) =>
-                              updateStage(stageIndex, (item) => {
-                                item.uiHint = {
-                                  ...(isObject(item.uiHint) ? item.uiHint : {}),
-                                  terminal: event.target.checked,
-                                };
-                              })
-                            }
-                          />{' '}
-                          Final stage
-                        </label>
+                        <WorkflowStageFields
+                          stage={stage}
+                          onLabel={(value) =>
+                            updateStage(stageIndex, (item) => {
+                              item.label = value;
+                            })
+                          }
+                          onExpression={(value) =>
+                            updateStage(stageIndex, (item) => {
+                              item.stageExpression = value;
+                            })
+                          }
+                          onTerminal={(value) =>
+                            updateStage(stageIndex, (item) => {
+                              item.uiHint = {
+                                ...(isObject(item.uiHint) ? item.uiHint : {}),
+                                terminal: value,
+                              };
+                            })
+                          }
+                        />
                         <label className="block text-sm">
                           Stage type
                           <select
@@ -693,383 +418,30 @@ export default function WorkflowDefinitionEditor({
                             const approval = isObject(stage.approvalConfig)
                               ? stage.approvalConfig
                               : {};
-                            const updateApproval = (
-                              field: string,
-                              value: unknown,
-                            ) =>
-                              updateStage(stageIndex, (item) => {
-                                item.approvalConfig = {
-                                  ...(isObject(item.approvalConfig)
-                                    ? item.approvalConfig
-                                    : {}),
-                                  [field]: value,
-                                };
-                              });
                             return (
-                              <section
-                                aria-label="Approval gate configuration"
-                                className="space-y-3 border-l-4 border-amber-500 bg-amber-50 p-3"
-                              >
-                                <h3 className="font-semibold">Approval gate</h3>
-                                <p className="text-xs text-amber-950">
-                                  Transitions remain blocked until an authorized
-                                  reviewer acts. Runtime authorization must be
-                                  enforced by the server.
-                                </p>
-                                <div className="grid gap-3 sm:grid-cols-2">
-                                  <label className="text-sm">
-                                    Assigned to
-                                    <div className="mt-1 flex gap-2">
-                                      <select
-                                        aria-label="Assignee value type"
-                                        className="rounded border border-slate-300 p-2"
-                                        value={
-                                          isObject(approval.assignedTo) &&
-                                          typeof approval.assignedTo.source ===
-                                            'string'
-                                            ? 'fhirpath'
-                                            : assigneeMode
-                                        }
-                                        onChange={(event) =>
-                                          setAssigneeMode(
-                                            event.target.value as
-                                              | 'user'
-                                              | 'fhirpath',
-                                          )
-                                        }
-                                      >
-                                        <option value="user">User ID</option>
-                                        <option value="fhirpath">
-                                          FHIRPath
-                                        </option>
-                                      </select>
-                                      <input
-                                        aria-label="Assigned user or FHIRPath"
-                                        className={inputClass}
-                                        value={
-                                          isObject(approval.assignedTo)
-                                            ? String(
-                                                approval.assignedTo[
-                                                  assigneeMode === 'fhirpath'
-                                                    ? 'source'
-                                                    : 'value'
-                                                ] || '',
-                                              )
-                                            : typeof approval.assignedTo ===
-                                                'string'
-                                              ? approval.assignedTo
-                                              : ''
-                                        }
-                                        placeholder={
-                                          assigneeMode === 'user'
-                                            ? 'practitioner-abc'
-                                            : 'resource.requester.reference'
-                                        }
-                                        onChange={(event) =>
-                                          updateApproval('assignedTo', {
-                                            [assigneeMode === 'fhirpath'
-                                              ? 'source'
-                                              : 'value']: event.target.value,
-                                          })
-                                        }
-                                      />
-                                    </div>
-                                    {assigneeMode === 'fhirpath' && (
-                                      <span className="mt-1 block text-xs text-slate-600">
-                                        This editor stores the expression as a
-                                        string for the current backend contract.
-                                        The spec also documents an object form;
-                                        confirm backend support before changing
-                                        the serialized shape.
-                                      </span>
-                                    )}
-                                  </label>
-                                  <label className="text-sm">
-                                    Approval group
-                                    <select
-                                      className={inputClass}
-                                      value={
-                                        typeof approval.group === 'string'
-                                          ? approval.group
-                                          : ''
-                                      }
-                                      onChange={(event) =>
-                                        updateApproval(
-                                          'group',
-                                          event.target.value || undefined,
-                                        )
-                                      }
-                                    >
-                                      <option value="">No group</option>
-                                      {typeof approval.group === 'string' &&
-                                        !approvalGroups.some(
-                                          (group) =>
-                                            group.groupCode === approval.group,
-                                        ) && (
-                                          <option value={approval.group}>
-                                            {approval.group} (current)
-                                          </option>
-                                        )}
-                                      {approvalGroups.map((group) => (
-                                        <option
-                                          key={group.groupCode}
-                                          value={group.groupCode}
-                                        >
-                                          {group.displayName || group.groupCode}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    {approvalGroupsError && (
-                                      <span
-                                        role="status"
-                                        className="mt-1 block text-xs text-amber-900"
-                                      >
-                                        Could not load operation groups:{' '}
-                                        {approvalGroupsError}. Current group
-                                        codes are preserved.
-                                      </span>
-                                    )}
-                                    {!approvalGroups.length &&
-                                      !approvalGroupsError && (
-                                        <span className="mt-1 block text-xs text-slate-600">
-                                          No operation groups found for this
-                                          tenant.
-                                        </span>
-                                      )}
-                                  </label>
-                                  <label className="text-sm">
-                                    Approve to stage
-                                    <select
-                                      required
-                                      className={inputClass}
-                                      value={
-                                        typeof approval.toStage === 'string'
-                                          ? approval.toStage
-                                          : ''
-                                      }
-                                      onChange={(event) =>
-                                        updateApproval(
-                                          'toStage',
-                                          event.target.value,
-                                        )
-                                      }
-                                    >
-                                      <option value="">Select stage</option>
-                                      {(isObjectArray(workflow.stage)
-                                        ? workflow.stage
-                                        : []
-                                      ).map((candidate, candidateIndex) => (
-                                        <option
-                                          key={candidateIndex}
-                                          value={String(
-                                            candidate.stageId || '',
-                                          )}
-                                        >
-                                          {String(
-                                            candidate.label ||
-                                              candidate.stageId ||
-                                              `Stage ${candidateIndex + 1}`,
-                                          )}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </label>
-                                  <label className="text-sm">
-                                    Reject to stage
-                                    <select
-                                      required
-                                      className={inputClass}
-                                      value={
-                                        typeof approval.rejectStage === 'string'
-                                          ? approval.rejectStage
-                                          : ''
-                                      }
-                                      onChange={(event) =>
-                                        updateApproval(
-                                          'rejectStage',
-                                          event.target.value,
-                                        )
-                                      }
-                                    >
-                                      <option value="">Select stage</option>
-                                      {(isObjectArray(workflow.stage)
-                                        ? workflow.stage
-                                        : []
-                                      ).map((candidate, candidateIndex) => (
-                                        <option
-                                          key={candidateIndex}
-                                          value={String(
-                                            candidate.stageId || '',
-                                          )}
-                                        >
-                                          {String(
-                                            candidate.label ||
-                                              candidate.stageId ||
-                                              `Stage ${candidateIndex + 1}`,
-                                          )}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </label>
-                                  <label className="text-sm">
-                                    Deadline duration
-                                    <input
-                                      className={inputClass}
-                                      value={
-                                        typeof approval.deadlineDuration ===
-                                        'string'
-                                          ? approval.deadlineDuration
-                                          : ''
-                                      }
-                                      placeholder="P7D or PT4H"
-                                      onChange={(event) =>
-                                        updateApproval(
-                                          'deadlineDuration',
-                                          event.target.value || undefined,
-                                        )
-                                      }
-                                    />
-                                  </label>
-                                  <label className="text-sm">
-                                    On deadline
-                                    <select
-                                      className={inputClass}
-                                      value={
-                                        typeof approval.onDeadline === 'string'
-                                          ? approval.onDeadline.toLowerCase()
-                                          : 'notify-only'
-                                      }
-                                      onChange={(event) =>
-                                        updateApproval(
-                                          'onDeadline',
-                                          event.target.value,
-                                        )
-                                      }
-                                    >
-                                      <option value="notify-only">
-                                        Notify only
-                                      </option>
-                                      <option value="escalate">Escalate</option>
-                                      <option value="auto-reject">
-                                        Auto-reject
-                                      </option>
-                                    </select>
-                                  </label>
-                                  {typeof approval.onDeadline === 'string' &&
-                                    approval.onDeadline.toLowerCase() ===
-                                      'auto-reject' && (
-                                      <label className="text-sm">
-                                        Action to fire on deadline
-                                        <select
-                                          required
-                                          className={inputClass}
-                                          value={
-                                            typeof approval.onDeadlineActionId ===
-                                            'string'
-                                              ? approval.onDeadlineActionId
-                                              : ''
-                                          }
-                                          onChange={(event) =>
-                                            updateApproval(
-                                              'onDeadlineActionId',
-                                              event.target.value,
-                                            )
-                                          }
-                                        >
-                                          <option value="">
-                                            Select action
-                                          </option>
-                                          {(isObjectArray(stage.action)
-                                            ? stage.action
-                                            : []
-                                          ).map(
-                                            (action) =>
-                                              typeof action.actionId ===
-                                                'string' && (
-                                                <option
-                                                  key={action.actionId}
-                                                  value={action.actionId}
-                                                >
-                                                  {String(
-                                                    action.label ||
-                                                      action.actionId,
-                                                  )}
-                                                </option>
-                                              ),
-                                          )}
-                                        </select>
-                                      </label>
-                                    )}
-                                  <label className="flex items-center gap-2 text-sm sm:col-span-2">
-                                    <input
-                                      type="checkbox"
-                                      checked={approval.allowComment !== false}
-                                      onChange={(event) =>
-                                        updateApproval(
-                                          'allowComment',
-                                          event.target.checked,
-                                        )
-                                      }
-                                    />
-                                    Allow approver comments
-                                  </label>
-                                  {typeof approval.onDeadline === 'string' &&
-                                    approval.onDeadline.toLowerCase() ===
-                                      'escalate' && (
-                                      <label className="text-sm sm:col-span-2">
-                                        Escalate to operation group
-                                        <select
-                                          required
-                                          className={inputClass}
-                                          value={
-                                            typeof approval.escalateTo ===
-                                            'string'
-                                              ? approval.escalateTo
-                                              : ''
-                                          }
-                                          onChange={(event) =>
-                                            updateApproval(
-                                              'escalateTo',
-                                              event.target.value,
-                                            )
-                                          }
-                                        >
-                                          <option value="">
-                                            Select operation group
-                                          </option>
-                                          {typeof approval.escalateTo ===
-                                            'string' &&
-                                            !approvalGroups.some(
-                                              (group) =>
-                                                group.groupCode ===
-                                                approval.escalateTo,
-                                            ) && (
-                                              <option
-                                                value={approval.escalateTo}
-                                              >
-                                                {approval.escalateTo} (current)
-                                              </option>
-                                            )}
-                                          {approvalGroups.map((group) => (
-                                            <option
-                                              key={group.groupCode}
-                                              value={group.groupCode}
-                                            >
-                                              {group.displayName ||
-                                                group.groupCode}
-                                            </option>
-                                          ))}
-                                        </select>
-                                      </label>
-                                    )}
-                                </div>
-                                <p className="text-xs text-slate-600">
-                                  A group selection does not itself enforce
-                                  membership. Confirm server-side approval
-                                  authorization before enabling this gate in
-                                  production.
-                                </p>
-                              </section>
+                              <WorkflowApprovalFields
+                                approval={approval}
+                                stages={
+                                  isObjectArray(workflow.stage)
+                                    ? workflow.stage
+                                    : []
+                                }
+                                actions={stage.action}
+                                groups={approvalGroups}
+                                groupsError={approvalGroupsError}
+                                assigneeMode={assigneeMode}
+                                onAssigneeMode={(mode) => setAssigneeMode(mode)}
+                                onEdit={({ field, value }) =>
+                                  updateStage(stageIndex, (item) => {
+                                    item.approvalConfig = {
+                                      ...(isObject(item.approvalConfig)
+                                        ? item.approvalConfig
+                                        : {}),
+                                      [field]: value,
+                                    };
+                                  })
+                                }
+                              />
                             );
                           })()}
                         <div className="flex flex-wrap gap-2">
@@ -1142,186 +514,46 @@ export default function WorkflowDefinitionEditor({
                                 <h4 className="text-sm font-semibold">
                                   Transition {actionIndex + 1}
                                 </h4>
-                                {(
-                                  [
-                                    ['actionId', 'Transition ID'],
-                                    ['label', 'Transition label'],
-                                    ['toStage', 'Target stage ID'],
-                                  ] as const
-                                ).map(([field, label]) => (
-                                  <label key={field} className="block text-sm">
-                                    {label}
-                                    <input
-                                      className={inputClass}
-                                      value={
-                                        typeof action[field] === 'string'
-                                          ? (action[field] as string)
-                                          : ''
-                                      }
-                                      disabled={!isString(action[field])}
-                                      onChange={(event) =>
-                                        updateAction(
-                                          stageIndex,
-                                          actionIndex,
-                                          (item) => {
-                                            item[field] = event.target.value;
-                                          },
+                                <WorkflowActionFields
+                                  action={action}
+                                  onEdit={(intent) =>
+                                    updateAction(
+                                      stageIndex,
+                                      actionIndex,
+                                      (item) => {
+                                        if (intent.kind === 'field')
+                                          item[intent.field] = intent.value;
+                                        else if (
+                                          intent.kind === 'role' &&
+                                          Array.isArray(item.requiredRole)
                                         )
-                                      }
-                                    />
-                                  </label>
-                                ))}
-                                <div className="space-y-2">
-                                  <h5 className="text-sm font-medium">
-                                    Required roles
-                                  </h5>
-                                  {Array.isArray(action.requiredRole) &&
-                                    action.requiredRole.every(
-                                      (role) => typeof role === 'string',
-                                    ) &&
-                                    action.requiredRole.map(
-                                      (role, roleIndex) => (
-                                        <div
-                                          key={roleIndex}
-                                          className="flex items-end gap-2"
-                                        >
-                                          <label className="block flex-1 text-sm">
-                                            Role {roleIndex + 1}
-                                            <input
-                                              className={inputClass}
-                                              value={role}
-                                              onChange={(event) =>
-                                                updateAction(
-                                                  stageIndex,
-                                                  actionIndex,
-                                                  (item) => {
-                                                    if (
-                                                      Array.isArray(
-                                                        item.requiredRole,
-                                                      )
-                                                    )
-                                                      item.requiredRole[
-                                                        roleIndex
-                                                      ] = event.target.value;
-                                                  },
-                                                )
-                                              }
-                                            />
-                                          </label>
-                                          <button
-                                            type="button"
-                                            className={buttonClass}
-                                            onClick={() =>
-                                              updateAction(
-                                                stageIndex,
-                                                actionIndex,
-                                                (item) => {
-                                                  if (
-                                                    Array.isArray(
-                                                      item.requiredRole,
-                                                    )
-                                                  )
-                                                    item.requiredRole.splice(
-                                                      roleIndex,
-                                                      1,
-                                                    );
-                                                },
-                                              )
-                                            }
-                                          >
-                                            Remove role
-                                          </button>
-                                        </div>
-                                      ),
-                                    )}
-                                  {(action.requiredRole === undefined ||
-                                    (Array.isArray(action.requiredRole) &&
-                                      action.requiredRole.every(
-                                        (role) => typeof role === 'string',
-                                      ))) && (
-                                    <button
-                                      type="button"
-                                      className={buttonClass}
-                                      onClick={() =>
-                                        updateAction(
-                                          stageIndex,
-                                          actionIndex,
-                                          (item) => {
-                                            item.requiredRole = [
-                                              ...(Array.isArray(
-                                                item.requiredRole,
-                                              )
-                                                ? item.requiredRole
-                                                : []),
-                                              '',
-                                            ];
-                                          },
+                                          item.requiredRole[intent.index] =
+                                            intent.value;
+                                        else if (
+                                          intent.kind === 'remove-role' &&
+                                          Array.isArray(item.requiredRole)
                                         )
-                                      }
-                                    >
-                                      Add role
-                                    </button>
-                                  )}
-                                </div>
-                                <h5 className="text-sm font-medium">
-                                  FHIRPath mutations
-                                </h5>
-                                {isObjectArray(action.fhirMutation) &&
-                                  action.fhirMutation.map(
-                                    (mutation, mutationIndex) =>
-                                      mutation.mutationType === 'fhirpath' &&
-                                      isString(mutation.expression) ? (
-                                        <label
-                                          key={mutationIndex}
-                                          className="block text-sm"
-                                        >
-                                          Mutation {mutationIndex + 1}
-                                          <textarea
-                                            className={inputClass}
-                                            value={
-                                              typeof mutation.expression ===
-                                              'string'
-                                                ? mutation.expression
-                                                : ''
-                                            }
-                                            onChange={(event) =>
-                                              updateAction(
-                                                stageIndex,
-                                                actionIndex,
-                                                (item) => {
-                                                  if (
-                                                    isObjectArray(
-                                                      item.fhirMutation,
-                                                    )
-                                                  )
-                                                    item.fhirMutation[
-                                                      mutationIndex
-                                                    ].expression =
-                                                      event.target.value;
-                                                },
-                                              )
-                                            }
-                                          />
-                                        </label>
-                                      ) : (
-                                        <pre
-                                          key={mutationIndex}
-                                          className="overflow-auto text-xs"
-                                        >
-                                          {JSON.stringify(mutation, null, 2)}
-                                        </pre>
-                                      ),
-                                  )}
-                                {(action.fhirMutation === undefined ||
-                                  isObjectArray(action.fhirMutation)) && (
-                                  <button
-                                    type="button"
-                                    className={buttonClass}
-                                    onClick={() =>
-                                      updateAction(
-                                        stageIndex,
-                                        actionIndex,
-                                        (item) => {
+                                          item.requiredRole.splice(
+                                            intent.index,
+                                            1,
+                                          );
+                                        else if (intent.kind === 'add-role')
+                                          item.requiredRole = [
+                                            ...(Array.isArray(item.requiredRole)
+                                              ? item.requiredRole
+                                              : []),
+                                            '',
+                                          ];
+                                        else if (
+                                          intent.kind === 'mutation' &&
+                                          isObjectArray(item.fhirMutation)
+                                        )
+                                          item.fhirMutation[
+                                            intent.index
+                                          ].expression = intent.expression;
+                                        else if (
+                                          intent.kind === 'add-mutation'
+                                        ) {
                                           const mutations = isObjectArray(
                                             item.fhirMutation,
                                           )
@@ -1343,84 +575,159 @@ export default function WorkflowDefinitionEditor({
                                               expression: '',
                                             },
                                           ];
-                                        },
-                                      )
-                                    }
-                                  >
-                                    Add mutation
-                                  </button>
-                                )}
-                                <div className="space-y-2 border-t border-slate-200 pt-3">
-                                  <h5 className="text-sm font-medium">
-                                    Also writes
-                                  </h5>
-                                  {isObjectArray(action.relatedWrites) &&
-                                    action.relatedWrites.map(
-                                      (write, writeIndex) => (
-                                        <div
-                                          key={writeIndex}
-                                          className="space-y-2"
-                                        >
-                                          <FhirWriteEditor
-                                            value={write}
-                                            onChange={(value) =>
-                                              updateAction(
-                                                stageIndex,
-                                                actionIndex,
-                                                (item) => {
-                                                  if (
-                                                    isObjectArray(
-                                                      item.relatedWrites,
-                                                    )
-                                                  )
-                                                    item.relatedWrites[
-                                                      writeIndex
-                                                    ] = value;
-                                                },
-                                              )
-                                            }
-                                          />
-                                          <button
-                                            type="button"
-                                            className={buttonClass}
-                                            onClick={() =>
-                                              updateAction(
-                                                stageIndex,
-                                                actionIndex,
-                                                (item) => {
-                                                  if (
-                                                    isObjectArray(
-                                                      item.relatedWrites,
-                                                    )
-                                                  )
-                                                    item.relatedWrites.splice(
-                                                      writeIndex,
-                                                      1,
-                                                    );
-                                                },
-                                              )
-                                            }
-                                          >
-                                            Remove write
-                                          </button>
-                                        </div>
-                                      ),
-                                    )}
-                                  {(action.relatedWrites === undefined ||
-                                    isObjectArray(action.relatedWrites)) && (
-                                    <button
-                                      type="button"
-                                      className={buttonClass}
-                                      onClick={() =>
-                                        updateAction(
-                                          stageIndex,
-                                          actionIndex,
-                                          (item) => {
-                                            item.relatedWrites = [
+                                        }
+                                      },
+                                    )
+                                  }
+                                />
+                                <WorkflowWrites
+                                  value={action.relatedWrites}
+                                  onEdit={(intent) =>
+                                    updateAction(
+                                      stageIndex,
+                                      actionIndex,
+                                      (item) => {
+                                        if (
+                                          intent.kind === 'change' &&
+                                          isObjectArray(item.relatedWrites)
+                                        )
+                                          item.relatedWrites[intent.index] =
+                                            intent.value;
+                                        else if (
+                                          intent.kind === 'remove' &&
+                                          isObjectArray(item.relatedWrites)
+                                        )
+                                          item.relatedWrites.splice(
+                                            intent.index,
+                                            1,
+                                          );
+                                        else if (intent.kind === 'add')
+                                          item.relatedWrites = [
+                                            ...(isObjectArray(
+                                              item.relatedWrites,
+                                            )
+                                              ? item.relatedWrites
+                                              : []),
+                                            {
+                                              resourceType: '',
+                                              operation: 'create',
+                                              mapping: [],
+                                            },
+                                          ];
+                                      },
+                                    )
+                                  }
+                                />
+                                <WorkflowConditionalRoutes
+                                  value={action.conditionalToStage}
+                                  stages={
+                                    isObjectArray(workflow.stage)
+                                      ? workflow.stage
+                                      : []
+                                  }
+                                  onEdit={(intent) =>
+                                    updateAction(
+                                      stageIndex,
+                                      actionIndex,
+                                      (item) => {
+                                        if (intent.kind === 'add-route') {
+                                          item.conditionalToStage = [
+                                            ...(isObjectArray(
+                                              item.conditionalToStage,
+                                            )
+                                              ? item.conditionalToStage
+                                              : []),
+                                            {
+                                              conditionQuery: '',
+                                              toStage: '',
+                                              relatedWrites: [],
+                                            },
+                                          ];
+                                          return;
+                                        }
+                                        if (intent.kind === 'remove-route') {
+                                          if (
+                                            Array.isArray(
+                                              item.conditionalToStage,
+                                            )
+                                          )
+                                            item.conditionalToStage.splice(
+                                              intent.route,
+                                              1,
+                                            );
+                                          return;
+                                        }
+                                        if (
+                                          !isObjectArray(
+                                            item.conditionalToStage,
+                                          )
+                                        )
+                                          return;
+                                        const route =
+                                          item.conditionalToStage[intent.route];
+                                        if (intent.kind === 'field')
+                                          route[intent.field] = intent.value;
+                                        else if (
+                                          intent.kind === 'mutation' &&
+                                          isObjectArray(route.fhirMutation)
+                                        )
+                                          route.fhirMutation[
+                                            intent.index
+                                          ].expression = intent.expression;
+                                        else if (
+                                          intent.kind === 'remove-mutation' &&
+                                          isObjectArray(route.fhirMutation)
+                                        )
+                                          route.fhirMutation.splice(
+                                            intent.index,
+                                            1,
+                                          );
+                                        else if (
+                                          intent.kind === 'add-mutation'
+                                        ) {
+                                          const mutations = isObjectArray(
+                                            route.fhirMutation,
+                                          )
+                                            ? route.fhirMutation
+                                            : [];
+                                          const numbers = mutations.map(
+                                            (mutation) =>
+                                              typeof mutation.sequenceNumber ===
+                                              'number'
+                                                ? mutation.sequenceNumber
+                                                : 0,
+                                          );
+                                          route.fhirMutation = [
+                                            ...mutations,
+                                            {
+                                              sequenceNumber:
+                                                Math.max(0, ...numbers) + 1,
+                                              mutationType: 'fhirpath',
+                                              expression: '',
+                                            },
+                                          ];
+                                        } else if (intent.kind === 'write') {
+                                          const write = intent.intent;
+                                          if (
+                                            write.kind === 'change' &&
+                                            isObjectArray(route.relatedWrites)
+                                          )
+                                            route.relatedWrites[write.index] =
+                                              write.value;
+                                          else if (
+                                            write.kind === 'remove' &&
+                                            isObjectArray(route.relatedWrites)
+                                          )
+                                            route.relatedWrites.splice(
+                                              write.index,
+                                              1,
+                                            );
+                                          else if (write.kind === 'add')
+                                            route.relatedWrites = [
                                               ...(isObjectArray(
-                                                item.relatedWrites,
+                                                route.relatedWrites,
                                               )
-                                                ? item.relatedWrites
+                                                ? route.relatedWrites
                                                 : []),
                                               {
                                                 resourceType: '',
@@ -1428,447 +735,11 @@ export default function WorkflowDefinitionEditor({
                                                 mapping: [],
                                               },
                                             ];
-                                          },
-                                        )
-                                      }
-                                    >
-                                      Add write
-                                    </button>
-                                  )}
-                                </div>
-                                <div className="space-y-3 border-t border-slate-200 pt-3">
-                                  <h5 className="text-sm font-medium">
-                                    Conditional routes
-                                  </h5>
-                                  {isObjectArray(action.conditionalToStage) &&
-                                    action.conditionalToStage.map(
-                                      (route, routeIndex) => (
-                                        <fieldset
-                                          key={routeIndex}
-                                          className="space-y-3 border-l-2 border-amber-300 pl-3"
-                                        >
-                                          <legend className="text-sm font-medium">
-                                            If route {routeIndex + 1}
-                                          </legend>
-                                          <label className="block text-sm">
-                                            Condition query
-                                            <input
-                                              required
-                                              className={inputClass}
-                                              value={
-                                                typeof route.conditionQuery ===
-                                                'string'
-                                                  ? route.conditionQuery
-                                                  : ''
-                                              }
-                                              onChange={(event) =>
-                                                updateAction(
-                                                  stageIndex,
-                                                  actionIndex,
-                                                  (item) => {
-                                                    if (
-                                                      isObjectArray(
-                                                        item.conditionalToStage,
-                                                      )
-                                                    )
-                                                      item.conditionalToStage[
-                                                        routeIndex
-                                                      ].conditionQuery =
-                                                        event.target.value;
-                                                  },
-                                                )
-                                              }
-                                            />
-                                          </label>
-                                          <label className="block text-sm">
-                                            Go to stage
-                                            <select
-                                              required
-                                              className={inputClass}
-                                              value={
-                                                typeof route.toStage ===
-                                                'string'
-                                                  ? route.toStage
-                                                  : ''
-                                              }
-                                              onChange={(event) =>
-                                                updateAction(
-                                                  stageIndex,
-                                                  actionIndex,
-                                                  (item) => {
-                                                    if (
-                                                      isObjectArray(
-                                                        item.conditionalToStage,
-                                                      )
-                                                    )
-                                                      item.conditionalToStage[
-                                                        routeIndex
-                                                      ].toStage =
-                                                        event.target.value;
-                                                  },
-                                                )
-                                              }
-                                            >
-                                              <option value="">
-                                                Select stage
-                                              </option>
-                                              {(isObjectArray(workflow.stage)
-                                                ? workflow.stage
-                                                : []
-                                              ).map(
-                                                (candidate, candidateIndex) => (
-                                                  <option
-                                                    key={candidateIndex}
-                                                    value={String(
-                                                      candidate.stageId || '',
-                                                    )}
-                                                  >
-                                                    {String(
-                                                      candidate.label ||
-                                                        candidate.stageId ||
-                                                        `Stage ${candidateIndex + 1}`,
-                                                    )}
-                                                  </option>
-                                                ),
-                                              )}
-                                            </select>
-                                          </label>
-                                          <div className="space-y-2">
-                                            <h6 className="text-sm font-medium">
-                                              What changes on this branch
-                                            </h6>
-                                            {isObjectArray(
-                                              route.fhirMutation,
-                                            ) &&
-                                              route.fhirMutation.map(
-                                                (mutation, mutationIndex) => (
-                                                  <div
-                                                    key={mutationIndex}
-                                                    className="space-y-1"
-                                                  >
-                                                    {mutation.mutationType ===
-                                                      'fhirpath' &&
-                                                    typeof mutation.expression ===
-                                                      'string' ? (
-                                                      <label className="block text-sm">
-                                                        Branch mutation{' '}
-                                                        {mutationIndex + 1}
-                                                        <textarea
-                                                          className={inputClass}
-                                                          value={
-                                                            mutation.expression
-                                                          }
-                                                          onChange={(event) =>
-                                                            updateAction(
-                                                              stageIndex,
-                                                              actionIndex,
-                                                              (item) => {
-                                                                if (
-                                                                  isObjectArray(
-                                                                    item.conditionalToStage,
-                                                                  ) &&
-                                                                  isObjectArray(
-                                                                    item
-                                                                      .conditionalToStage[
-                                                                      routeIndex
-                                                                    ]
-                                                                      .fhirMutation,
-                                                                  )
-                                                                )
-                                                                  item.conditionalToStage[
-                                                                    routeIndex
-                                                                  ].fhirMutation[
-                                                                    mutationIndex
-                                                                  ].expression =
-                                                                    event.target.value;
-                                                              },
-                                                            )
-                                                          }
-                                                        />
-                                                      </label>
-                                                    ) : (
-                                                      <pre className="overflow-auto text-xs">
-                                                        {JSON.stringify(
-                                                          mutation,
-                                                          null,
-                                                          2,
-                                                        )}
-                                                      </pre>
-                                                    )}
-                                                    <button
-                                                      type="button"
-                                                      className="text-xs text-rose-800 underline"
-                                                      onClick={() =>
-                                                        updateAction(
-                                                          stageIndex,
-                                                          actionIndex,
-                                                          (item) => {
-                                                            if (
-                                                              isObjectArray(
-                                                                item.conditionalToStage,
-                                                              ) &&
-                                                              isObjectArray(
-                                                                item
-                                                                  .conditionalToStage[
-                                                                  routeIndex
-                                                                ].fhirMutation,
-                                                              )
-                                                            )
-                                                              item.conditionalToStage[
-                                                                routeIndex
-                                                              ].fhirMutation.splice(
-                                                                mutationIndex,
-                                                                1,
-                                                              );
-                                                          },
-                                                        )
-                                                      }
-                                                    >
-                                                      Remove branch mutation
-                                                    </button>
-                                                  </div>
-                                                ),
-                                              )}
-                                            {(route.fhirMutation ===
-                                              undefined ||
-                                              isObjectArray(
-                                                route.fhirMutation,
-                                              )) && (
-                                              <button
-                                                type="button"
-                                                className={buttonClass}
-                                                onClick={() =>
-                                                  updateAction(
-                                                    stageIndex,
-                                                    actionIndex,
-                                                    (item) => {
-                                                      if (
-                                                        isObjectArray(
-                                                          item.conditionalToStage,
-                                                        )
-                                                      ) {
-                                                        const mutations =
-                                                          isObjectArray(
-                                                            item
-                                                              .conditionalToStage[
-                                                              routeIndex
-                                                            ].fhirMutation,
-                                                          )
-                                                            ? item
-                                                                .conditionalToStage[
-                                                                routeIndex
-                                                              ].fhirMutation
-                                                            : [];
-                                                        const numbers =
-                                                          mutations.map(
-                                                            (mutation) =>
-                                                              typeof mutation.sequenceNumber ===
-                                                              'number'
-                                                                ? mutation.sequenceNumber
-                                                                : 0,
-                                                          );
-                                                        item.conditionalToStage[
-                                                          routeIndex
-                                                        ].fhirMutation = [
-                                                          ...mutations,
-                                                          {
-                                                            sequenceNumber:
-                                                              Math.max(
-                                                                0,
-                                                                ...numbers,
-                                                              ) + 1,
-                                                            mutationType:
-                                                              'fhirpath',
-                                                            expression: '',
-                                                          },
-                                                        ];
-                                                      }
-                                                    },
-                                                  )
-                                                }
-                                              >
-                                                Add branch mutation
-                                              </button>
-                                            )}
-                                          </div>
-                                          <div className="space-y-2">
-                                            <h6 className="text-sm font-medium">
-                                              Also writes for this branch
-                                            </h6>
-                                            {isObjectArray(
-                                              route.relatedWrites,
-                                            ) &&
-                                              route.relatedWrites.map(
-                                                (write, writeIndex) => (
-                                                  <div
-                                                    key={writeIndex}
-                                                    className="space-y-2"
-                                                  >
-                                                    <FhirWriteEditor
-                                                      value={write}
-                                                      onChange={(next) =>
-                                                        updateAction(
-                                                          stageIndex,
-                                                          actionIndex,
-                                                          (item) => {
-                                                            if (
-                                                              isObjectArray(
-                                                                item.conditionalToStage,
-                                                              ) &&
-                                                              isObjectArray(
-                                                                item
-                                                                  .conditionalToStage[
-                                                                  routeIndex
-                                                                ].relatedWrites,
-                                                              )
-                                                            )
-                                                              item.conditionalToStage[
-                                                                routeIndex
-                                                              ].relatedWrites[
-                                                                writeIndex
-                                                              ] = next;
-                                                          },
-                                                        )
-                                                      }
-                                                    />
-                                                    <button
-                                                      type="button"
-                                                      className={buttonClass}
-                                                      onClick={() =>
-                                                        updateAction(
-                                                          stageIndex,
-                                                          actionIndex,
-                                                          (item) => {
-                                                            if (
-                                                              isObjectArray(
-                                                                item.conditionalToStage,
-                                                              ) &&
-                                                              isObjectArray(
-                                                                item
-                                                                  .conditionalToStage[
-                                                                  routeIndex
-                                                                ].relatedWrites,
-                                                              )
-                                                            )
-                                                              item.conditionalToStage[
-                                                                routeIndex
-                                                              ].relatedWrites.splice(
-                                                                writeIndex,
-                                                                1,
-                                                              );
-                                                          },
-                                                        )
-                                                      }
-                                                    >
-                                                      Remove branch write
-                                                    </button>
-                                                  </div>
-                                                ),
-                                              )}
-                                            {(route.relatedWrites ===
-                                              undefined ||
-                                              isObjectArray(
-                                                route.relatedWrites,
-                                              )) && (
-                                              <button
-                                                type="button"
-                                                className={buttonClass}
-                                                onClick={() =>
-                                                  updateAction(
-                                                    stageIndex,
-                                                    actionIndex,
-                                                    (item) => {
-                                                      if (
-                                                        isObjectArray(
-                                                          item.conditionalToStage,
-                                                        )
-                                                      )
-                                                        item.conditionalToStage[
-                                                          routeIndex
-                                                        ].relatedWrites = [
-                                                          ...(isObjectArray(
-                                                            item
-                                                              .conditionalToStage[
-                                                              routeIndex
-                                                            ].relatedWrites,
-                                                          )
-                                                            ? item
-                                                                .conditionalToStage[
-                                                                routeIndex
-                                                              ].relatedWrites
-                                                            : []),
-                                                          {
-                                                            resourceType: '',
-                                                            operation: 'create',
-                                                            mapping: [],
-                                                          },
-                                                        ];
-                                                    },
-                                                  )
-                                                }
-                                              >
-                                                Add branch write
-                                              </button>
-                                            )}
-                                          </div>
-                                          <button
-                                            type="button"
-                                            className="text-sm text-rose-800 underline"
-                                            onClick={() =>
-                                              updateAction(
-                                                stageIndex,
-                                                actionIndex,
-                                                (item) => {
-                                                  if (
-                                                    Array.isArray(
-                                                      item.conditionalToStage,
-                                                    )
-                                                  )
-                                                    item.conditionalToStage.splice(
-                                                      routeIndex,
-                                                      1,
-                                                    );
-                                                },
-                                              )
-                                            }
-                                          >
-                                            Remove conditional route
-                                          </button>
-                                        </fieldset>
-                                      ),
-                                    )}
-                                  {(action.conditionalToStage === undefined ||
-                                    isObjectArray(
-                                      action.conditionalToStage,
-                                    )) && (
-                                    <button
-                                      type="button"
-                                      className={buttonClass}
-                                      onClick={() =>
-                                        updateAction(
-                                          stageIndex,
-                                          actionIndex,
-                                          (item) => {
-                                            item.conditionalToStage = [
-                                              ...(isObjectArray(
-                                                item.conditionalToStage,
-                                              )
-                                                ? item.conditionalToStage
-                                                : []),
-                                              {
-                                                conditionQuery: '',
-                                                toStage: '',
-                                                relatedWrites: [],
-                                              },
-                                            ];
-                                          },
-                                        )
-                                      }
-                                    >
-                                      Add conditional route
-                                    </button>
-                                  )}
-                                </div>
+                                        }
+                                      },
+                                    )
+                                  }
+                                />
                                 <details>
                                   <summary className="cursor-pointer text-sm">
                                     Raw action details

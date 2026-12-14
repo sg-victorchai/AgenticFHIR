@@ -7,7 +7,7 @@ import {
   runSandboxTests,
   SandboxTestCase,
 } from '../../services/serviceChangeSetService';
-import SandboxTestCaseDetails from './SandboxTestCaseDetails';
+import SandboxTestResultDetails from './SandboxTestResultDetails';
 import SandboxRunDetails from './SandboxRunDetails';
 import ReuseSandboxTests from './ReuseSandboxTests';
 import { getEmailTemplateExample } from '../../services/emailTemplateService';
@@ -754,10 +754,6 @@ export default function SandboxTestsPanel({
               const latest = results?.results.find(
                 (result) => result.testId === test.testId,
               );
-              const runId = latest?.runId || test.lastRunId;
-              const failures = latest
-                ? latest.failures
-                : test.lastDetail?.failures;
               const progress = approvalAction(test)
                 ? approvalProgress[`${changeSetId}:${test.testId}`]
                 : null;
@@ -851,54 +847,16 @@ export default function SandboxTestsPanel({
                     )}
                     {approvalRun?.test?.testId === test.testId &&
                       approvalOptions}
-                    {caseErrors[test.testId] && (
-                      <p
-                        role="alert"
-                        className="mt-2 whitespace-pre-wrap border-l-4 border-rose-500 bg-rose-50 p-3 text-rose-800"
-                      >
-                        {caseErrors[test.testId]}
-                      </p>
-                    )}
-                    {!!failures?.length &&
-                      (latest ? (
-                        <div
-                          role="alert"
-                          className="mt-2 border-l-4 border-rose-500 bg-rose-50 p-3 text-rose-800"
-                        >
-                          <p className="font-medium">Test failures</p>
-                          <ul className="mt-1 list-inside list-disc break-words">
-                            {failures.map((failure, index) => (
-                              <li key={index}>
-                                {typeof failure === 'string'
-                                  ? failure
-                                  : JSON.stringify(failure)}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : (
-                        <details className="mt-2 text-sm text-rose-800">
-                          <summary className="cursor-pointer font-medium">
-                            Previous automated test failures
-                          </summary>
-                          <ul className="mt-1 list-inside list-disc break-words">
-                            {failures.map((failure, index) => (
-                              <li key={index}>
-                                {typeof failure === 'string'
-                                  ? failure
-                                  : JSON.stringify(failure)}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      ))}
-                    <SandboxTestCaseDetails
-                      test={latest ? { ...test, lastDetail: latest } : test}
+                    <SandboxTestResultDetails
+                      test={test}
+                      result={latest}
+                      error={caseErrors[test.testId]}
                       historical={
                         approvalAction(test) &&
                         !latest &&
                         test.lastResult === 'FAILED'
                       }
+                      onViewRun={(id, opener) => showRun(id, opener)}
                     />
                     {approvalAction(test) && (
                       <div className="mt-3 space-y-2 text-sm text-slate-700">
@@ -917,15 +875,6 @@ export default function SandboxTestsPanel({
                           Open sandbox approvals
                         </a>
                       </div>
-                    )}
-                    {runId && (
-                      <button
-                        type="button"
-                        className="mt-2 text-cyan-800 underline"
-                        onClick={(event) => showRun(runId, event.currentTarget)}
-                      >
-                        View run details
-                      </button>
                     )}
                   </details>
                   {canEdit && (

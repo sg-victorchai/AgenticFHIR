@@ -13,21 +13,10 @@ import {
 import { Pagination } from '../components/common/Pagination';
 import { RootState } from '../store';
 import { getOperationOutcomeMessage } from '../utils/fhirError';
-
-interface PatientResult {
-  id: string;
-  name: string;
-  gender: string;
-  birthDate: string;
-  identifier: string;
-  address?: string;
-  contactNumber?: string;
-  nextOfKin?: {
-    name: string;
-    relationship: string;
-    phone?: string;
-  };
-}
+import {
+  mapPatientBundleToResults,
+  PatientResult,
+} from '../components/patient-search/patientSearchModel';
 
 const PatientSearchPage: React.FC = () => {
   const role = useSelector((state: RootState) => state.ui.role);
@@ -125,79 +114,10 @@ const PatientSearchPage: React.FC = () => {
     }
   };
 
-  // Convert FHIR patients to our simplified PatientResult format
-  const patientResults: PatientResult[] = React.useMemo(() => {
-    if (!currentBundle || !currentBundle.entry) return [];
-
-    return currentBundle.entry
-      .filter(
-        (entry) => entry.resource && entry.resource.resourceType === 'Patient',
-      )
-      .map((entry) => {
-        const patient = entry.resource as FHIRPatient;
-
-        // Extract the full name from the complex name structure
-        const nameObj = patient.name?.[0];
-        // Use name.text if available, otherwise construct from parts
-        const fullName =
-          nameObj?.text ||
-          (nameObj
-            ? [
-                nameObj.prefix?.join(' '),
-                nameObj.given?.join(' '),
-                nameObj.family,
-              ]
-                .filter(Boolean)
-                .join(' ')
-            : 'Unknown Name');
-
-        // Extract the primary identifier value
-        const idEntry = patient.identifier?.[0];
-        const primaryIdentifier = idEntry?.value || 'Unknown';
-
-        // Extract address
-        const addressObj = patient.address?.[0];
-        const address = addressObj
-          ? [
-              addressObj.line?.join(', '),
-              addressObj.city,
-              addressObj.state,
-              addressObj.postalCode,
-              addressObj.country,
-            ]
-              .filter(Boolean)
-              .join(', ')
-          : undefined;
-
-        // Extract contact number (telecom of type 'phone')
-        const phoneEntry = patient.telecom?.find((t) => t.system === 'phone');
-        const contactNumber = phoneEntry?.value;
-
-        // Extract next of kin (contact with relationship)
-        const nokEntry = patient.contact?.[0];
-        const nextOfKin = nokEntry
-          ? {
-              name: nokEntry.name?.text || 'Unknown',
-              relationship:
-                nokEntry.relationship?.[0]?.coding?.[0]?.display ||
-                nokEntry.relationship?.[0]?.text ||
-                'Relative',
-              phone: nokEntry.telecom?.find((t) => t.system === 'phone')?.value,
-            }
-          : undefined;
-
-        return {
-          id: patient.id || '',
-          name: fullName,
-          gender: patient.gender || 'unknown',
-          birthDate: patient.birthDate || 'unknown',
-          identifier: primaryIdentifier,
-          address,
-          contactNumber,
-          nextOfKin,
-        };
-      });
-  }, [currentBundle]);
+  const patientResults: PatientResult[] = React.useMemo(
+    () => mapPatientBundleToResults(currentBundle),
+    [currentBundle],
+  );
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();

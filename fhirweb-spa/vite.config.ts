@@ -36,6 +36,44 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('/node_modules/')) return;
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) {
+            return 'react-vendor';
+          }
+          if (
+            /\/node_modules\/(react-router|react-router-dom|@remix-run\/router)\//.test(
+              id,
+            )
+          ) {
+            return 'router-vendor';
+          }
+          if (
+            /\/node_modules\/(?:@reduxjs\/toolkit|redux|react-redux|immer|reselect)\//.test(
+              id,
+            )
+          ) {
+            return 'state-vendor';
+          }
+          if (
+            /\/node_modules\/(?:fhir-kit-client|fhirclient|cross-fetch|es6-promise|isomorphic-webcrypto|js-base64|query-string|decode-uri-component)\//.test(
+              id,
+            )
+          ) {
+            return 'fhir-vendor';
+          }
+          if (
+            /\/node_modules\/(?:@tanstack\/react-query|@tanstack\/query-core|@tanstack\/react-query-devtools)\//.test(
+              id,
+            )
+          ) {
+            return 'query-vendor';
+          }
+        },
+      },
+    },
   },
   resolve: {
     alias: {

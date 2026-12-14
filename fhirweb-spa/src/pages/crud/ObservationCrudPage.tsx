@@ -9,13 +9,15 @@ import {
 import { Observation } from 'fhir/r5';
 import { getOperationOutcomeMessage } from '../../utils/fhirError';
 import ConfirmationDialog from '../../components/common/ConfirmationDialog';
+import { getPatientDisplayName } from '../../utils/patientDisplayName';
+import { PatientOutletContext } from '../../types/patientOutletContext';
 
 const ObservationCrudPage: React.FC = () => {
   const { id: patientId, resourceId } = useParams<{
     id: string;
     resourceId?: string;
   }>();
-  const patient = useOutletContext<any>();
+  const { patient } = useOutletContext<PatientOutletContext>();
   const navigate = useNavigate();
 
   // State to control view/edit mode - new records start in edit mode, existing in view mode
@@ -38,9 +40,7 @@ const ObservationCrudPage: React.FC = () => {
     },
     subject: {
       reference: `Patient/${patientId}`,
-      display: `${patient?.name?.[0]?.given?.[0] || ''} ${
-        patient?.name?.[0]?.family || ''
-      }`,
+      display: getPatientDisplayName(patient),
     },
     effectiveDateTime: new Date().toISOString(),
     valueQuantity: {
@@ -372,8 +372,8 @@ const ObservationCrudPage: React.FC = () => {
           </h2>
           <p className="text-gray-600">
             {!resourceId
-              ? `Creating new observation for ${patient?.name?.[0]?.given?.[0]} ${patient?.name?.[0]?.family}`
-              : `Observation for ${patient?.name?.[0]?.given?.[0]} ${patient?.name?.[0]?.family}`}
+              ? `Creating new observation for ${getPatientDisplayName(patient)}`
+              : `Observation for ${getPatientDisplayName(patient)}`}
           </p>
         </div>
 

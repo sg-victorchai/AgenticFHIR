@@ -35,18 +35,45 @@ describe('harmonizer patient review', () => {
   it('propagates a backend denial for a non-owner', async () => {
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(JSON.stringify({ message: 'Forbidden' }), {
-            status: 403,
-          }),
-        ),
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ message: 'Forbidden' }), {
+          status: 403,
+        }),
+      ),
     );
     await expect(
       createHarmonizerReviewService('http://localhost:8080').getReview(
         'other-job',
       ),
     ).rejects.toThrow('Forbidden');
+  });
+
+  it('retains submitter UUIDs and filters pending reviews by the current patient', async () => {
+    const submittedBy = '8f4ed600-8c73-4cd7-9209-2df597d79f17';
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ submittedBy, records: [] }), {
+          headers: { ETag: '"owner-revision"' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ missions: [{ missionId: 'owner-job' }] }),
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const service = createHarmonizerReviewService('http://localhost:8080');
+    expect((await service.getReview('owner-job')).data.submittedBy).toBe(
+      submittedBy,
+    );
+    await service.getPendingMissions('patient/owner');
+    const url = new URL(fetchMock.mock.calls[1][0]);
+    expect(url.searchParams.get('submittedBy')).toBe('me');
+    expect(url.searchParams.get('patient')).toBe('patient/owner');
+    expect(url.searchParams.get('status')).toBe('awaiting_review');
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe(
+      'Bearer test',
+    );
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import FhirWriteEditor, { fhirWriteProblems } from './FhirWriteEditor';
+import EventTriggerPreview from './EventTriggerPreview';
 import {
   createEventTrigger,
   deleteEventTrigger,
@@ -835,61 +836,17 @@ export default function EventTriggerManager({
                     setForm((current) => ({ ...current, actionConfig }));
                   }}
                 />
-                <section
-                  aria-label="FHIR write preview"
-                  className="space-y-2 border-t border-slate-200 pt-3"
-                >
-                  <div>
-                    <h4 className="font-semibold">Try it · dry run</h4>
-                    <p className="text-xs text-slate-600">
-                      Maps the sample resource only. This endpoint does not
-                      execute the FHIR write.
-                    </p>
-                  </div>
-                  <label className="block text-sm">
-                    Sample triggering resource (JSON)
-                    <textarea
-                      aria-label="Sample triggering resource"
-                      rows={6}
-                      value={previewResourceText}
-                      onChange={(event) =>
-                        setPreviewResourceText(event.target.value)
-                      }
-                      className="mt-1 block w-full rounded border border-slate-300 p-2 font-mono text-xs"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={previewBusy || busy}
-                    onClick={() => void previewFhirWrite()}
-                    className="rounded border border-cyan-700 px-3 py-2 text-sm text-cyan-900 disabled:opacity-50"
-                  >
-                    {previewBusy ? 'Previewing…' : 'Preview mapped write'}
-                  </button>
-                  {previewError && (
-                    <p role="alert" className="text-sm text-rose-700">
-                      {previewError}
-                    </p>
-                  )}
-                  {previewResult && (
-                    <div
-                      role="status"
-                      className="space-y-1 border-l-4 border-cyan-600 bg-cyan-50 p-3 text-sm"
-                    >
-                      <p>
-                        <strong>Target:</strong>{' '}
-                        {previewResult.targetType ||
-                          actionText(form, 'resourceType')}{' '}
-                        ·{' '}
-                        {previewResult.operation ||
-                          actionText(form, 'operation')}
-                      </p>
-                      <pre className="overflow-auto whitespace-pre-wrap break-words text-xs">
-                        {JSON.stringify(previewResult.body, null, 2)}
-                      </pre>
-                    </div>
-                  )}
-                </section>
+                <EventTriggerPreview
+                  resourceText={previewResourceText}
+                  onResourceTextChange={setPreviewResourceText}
+                  onPreview={() => void previewFhirWrite()}
+                  previewBusy={previewBusy}
+                  disabled={busy}
+                  error={previewError}
+                  result={previewResult}
+                  fallbackTargetType={actionText(form, 'resourceType')}
+                  fallbackOperation={actionText(form, 'operation')}
+                />
               </div>
             )}
             {form.actionType === 'rest-hook' && (

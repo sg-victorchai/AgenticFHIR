@@ -1,23 +1,30 @@
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { useDispatch } from 'react-redux';
-import AgentResponseFormatter from '../common/AgentResponseFormatter';
+import { AgentConversationTranscript } from './AgentConversationTranscript';
+import {
+  AgentInterventionPanel,
+  type AgentInterventionPanelIntervention,
+} from './AgentInterventionPanel';
 import {
   ConversationMessage,
   AgentEndpointConfig,
   MissionExecutionResult,
-  ProposedPlanStep,
 } from '../../types/agent';
-import {
-  parseAgentResponse,
-  extractMissionId,
-} from '../../utils/agentResponseParser';
+import { parseAgentResponse } from '../../utils/agentResponseParser';
 import { fetchWithTimeout } from '../../utils/fetchWithTimeout';
-import { extractOperationOutcomeText } from '../../utils/fhirError';
-import { getAuthenticatedHeaders } from '../../services/auth/oidc';
-import { useSSESubscription } from '../../hooks/useSSESubscription';
+import {
+  useAgentMissionLifecycle,
+  type MissionInterventionResolution,
+  type MissionLifecycleEvent,
+} from '../../hooks/useAgentMissionLifecycle';
+import { useInterventionDecision } from '../../hooks/useInterventionDecision';
+import { useAgentMissionRequest } from '../../hooks/useAgentMissionRequest';
+import { useMissionRecordRefresh } from '../../hooks/useMissionRecordRefresh';
 import { fhirApi } from '../../services/fhir/client';
-import { useSttConfig } from '../../hooks/useSttConfig';
-import { useRealtimeSpeechToText } from '../../hooks/useRealtimeSpeechToText';
+import { useAgentConversationSpeech } from '../../hooks/useAgentConversationSpeech';
+import { ASSISTANT_NAME } from '../../utils/voiceSendCommand';
+
+export { ASSISTANT_NAME } from '../../utils/voiceSendCommand';
 
 const PATIENT_RECORD_TAGS = [
   'Encounter',
@@ -43,63 +50,16 @@ interface AgentConversationModalProps {
   mode?: 'modal' | 'panel';
 }
 
-interface PendingIntervention {
-  id: string;
-  missionId: string;
-  question?: string;
-  options: string[];
-  steps: ProposedPlanStep[];
-}
-
 const DECISION_LABELS: Record<string, string> = {
   approve: 'Approve & save',
   'request-changes': 'Request changes',
   reject: 'Reject',
 };
 
-const DECISIONS_REQUIRING_NOTES = new Set([
-  'request-changes',
-  'clarify',
-  'modify',
-]);
-
 const newConversationId = () =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `conv-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-// Web Speech API; Chrome/Edge/Safari expose it (Safari prefixed), Firefox does not.
-const getSpeechRecognition = (): any =>
-  typeof window === 'undefined'
-    ? undefined
-    : (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition;
-
-export const ASSISTANT_NAME = 'Nova';
-
-const isMobileDevice = () =>
-  typeof navigator !== 'undefined' &&
-  (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    // iPadOS reports a desktop Safari user agent.
-    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
-
-const joinWords = (first: string, second: string) =>
-  first && second ? `${first} ${second}` : first || second;
-
-// Trailing send command: "Nova, over to you" / "Nova, please check" or "over to Nova".
-// A bare trailing "Nova" does not send: phones split "Nova… over to you" at the pause.
-// 发送 covers Mandarin, where recognizers do not transcribe the English name reliably.
-const VOICE_SEND_LEAD_IN = '(?:over to|thanks|thank you|okay|ok|hey)';
-const VOICE_SEND_SUFFIX =
-  '(?:over to you|over|please check|please send|go ahead|go|send it|send)';
-// Common recogniser spellings of the spoken name.
-const VOICE_NAME = `(?:${ASSISTANT_NAME}|novah|noba|nava)`;
-const VOICE_SEND_PATTERN = new RegExp(
-  `[\\s,.!?，。—-]*(?:\\b${VOICE_SEND_LEAD_IN}[\\s,]+${VOICE_NAME}\\b|\\b${VOICE_NAME}[\\s,.!?—-]+${VOICE_SEND_SUFFIX}\\b|发送)[\\s,.!?，。—-]*$`,
-  'i',
-);
-// Wait for speech to settle before sending on a command seen only in interim results.
-const VOICE_SEND_SETTLE_MS = 900;
 
 export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   isOpen,
@@ -118,47 +78,50 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   const [hitlReason, setHitlReason] = useState<string | null>(null);
   const [currentMissionId, setCurrentMissionId] = useState<string | null>(null);
   const [pendingIntervention, setPendingIntervention] =
-    useState<PendingIntervention | null>(null);
+    useState<AgentInterventionPanelIntervention | null>(null);
   const [interventionNotes, setInterventionNotes] = useState('');
-  const [isSubmittingDecision, setIsSubmittingDecision] = useState(false);
   const isClinician = agentConfig.audience === 'clinician';
   // Scopes backend conversation memory to this widget session.
   const conversationIdRef = useRef(newConversationId());
+  const {
+    agentApiUrl,
+    buildAgentHeaders,
+    submitMissionRequest,
+    fetchMissionStatus,
+  } = useAgentMissionRequest({
+    agentConfig,
+    patientId,
+    tenantId,
+    accessToken,
+    isClinician,
+    conversationId: conversationIdRef.current,
+  });
   // Backdated to tolerate client/server clock skew when matching meta.lastUpdated.
   const sessionStartedAtRef = useRef(
     new Date(Date.now() - 2 * 60 * 1000).toISOString(),
   );
-  const sttConfig = useSttConfig(isOpen, tenantId, accessToken);
-  const realtimeProvider = sttConfig.provider === 'realtime-api';
-  const realtimeSpeech = useRealtimeSpeechToText(
-    isOpen && realtimeProvider && !loading && !pendingIntervention,
-    setInput,
+  const speech = useAgentConversationSpeech({
+    enabled: isOpen,
+    paused: loading || !!pendingIntervention,
     tenantId,
     accessToken,
-  );
-  const speechSupported = realtimeProvider || Boolean(getSpeechRecognition());
+    input,
+    setInput,
+    onSendMessage: sendMessage,
+    onVoiceStart: () => setError(null),
+  });
   const dispatch = useDispatch();
-  // Set when the clinician approves a write; updates are not listed in createdResourceIds.
-  const approvedWriteRef = useRef(false);
-  const [browserIsListening, setIsListening] = useState(false);
-  const isListening = browserIsListening || realtimeSpeech.isListening;
-  // Hands-free mode: listening pauses while the AI works and resumes after it replies.
-  const [voiceMode, setVoiceMode] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  const { markApprovedWrite, refreshIfWritten } = useMissionRecordRefresh(
+    () => {
+      dispatch(fhirApi.util.invalidateTags([...PATIENT_RECORD_TAGS]));
+    },
+  );
   const [isDragging, setIsDragging] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const modalPositionRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  // Mission completion is primarily detected via SSE "update AgentMission" events
-  // (see Persona_Integration_Guide.md); these refs back a polling fallback only.
-  const missionWatchIdRef = useRef<string | null>(null);
-  const missionResolvedRef = useRef(true);
-  const overallTimeoutRef = useRef<NodeJS.Timeout>();
-  const finalTimeoutRef = useRef<NodeJS.Timeout>();
-  const fallbackPollIntervalRef = useRef<NodeJS.Timeout>();
-
   const applyModalPosition = (x: number, y: number) => {
     modalPositionRef.current = { x, y };
     if (!modalRef.current) return;
@@ -175,123 +138,6 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     }
   };
 
-  const normalizeMissionPayload = (
-    payload: any,
-    headers?: Headers,
-  ): MissionExecutionResult => {
-    const asObject = payload && typeof payload === 'object' ? payload : {};
-
-    let parsedResult: any = null;
-    if (typeof asObject.result === 'string' && asObject.result.trim()) {
-      parsedResult = parseJsonSafely(asObject.result);
-    } else if (asObject.result && typeof asObject.result === 'object') {
-      parsedResult = asObject.result;
-    }
-
-    const summaryText =
-      (typeof parsedResult?.summary === 'string' && parsedResult.summary) ||
-      (typeof parsedResult?.parameters?.summary === 'string' &&
-        parsedResult.parameters.summary) ||
-      (typeof asObject.summary === 'string' && asObject.summary) ||
-      (typeof asObject.message === 'string' && asObject.message) ||
-      undefined;
-
-    const resultOutputs =
-      parsedResult?.outputs && typeof parsedResult.outputs === 'object'
-        ? parsedResult.outputs
-        : {};
-    const payloadOutputs =
-      asObject.outputs && typeof asObject.outputs === 'object'
-        ? asObject.outputs
-        : {};
-
-    const outputs: MissionExecutionResult['outputs'] = {
-      ...(resultOutputs as Record<string, any>),
-      ...(payloadOutputs as Record<string, any>),
-      response:
-        (payloadOutputs as any).response ||
-        (resultOutputs as any).response ||
-        summaryText,
-      confidence:
-        typeof (payloadOutputs as any).confidence === 'number'
-          ? (payloadOutputs as any).confidence
-          : typeof (resultOutputs as any).confidence === 'number'
-            ? (resultOutputs as any).confidence
-            : typeof parsedResult?.confidence === 'number'
-              ? parsedResult.confidence
-              : typeof asObject.confidence === 'number'
-                ? asObject.confidence
-                : undefined,
-      sources:
-        (payloadOutputs as any).sources || (resultOutputs as any).sources,
-      disclaimer:
-        (payloadOutputs as any).disclaimer || (resultOutputs as any).disclaimer,
-      executionTimeMs:
-        (payloadOutputs as any).executionTimeMs ||
-        (resultOutputs as any).executionTimeMs ||
-        parsedResult?.durationMs ||
-        asObject.durationMs,
-      tokensUsed:
-        (payloadOutputs as any).tokensUsed || (resultOutputs as any).tokensUsed,
-      costBreakdown:
-        (payloadOutputs as any).costBreakdown ||
-        (resultOutputs as any).costBreakdown,
-      groundingEvidence:
-        (payloadOutputs as any).groundingEvidence ||
-        (resultOutputs as any).groundingEvidence ||
-        parsedResult?.groundingEvidence ||
-        parsedResult?.parameters?.groundingEvidence ||
-        asObject.groundingEvidence,
-      reasoningTrace:
-        (payloadOutputs as any).reasoningTrace ||
-        (resultOutputs as any).reasoningTrace ||
-        parsedResult?.reasoningTrace ||
-        parsedResult?.parameters?.reasoningTrace ||
-        asObject.reasoningTrace,
-    };
-
-    const missionIdFromHeader = headers
-      ? extractMissionId({
-          text: '',
-          headers: {
-            location: headers.get('location') || '',
-            'x-mission-id': headers.get('x-mission-id') || '',
-            'x-execution-id': headers.get('x-execution-id') || '',
-          },
-          metadata: asObject,
-        })
-      : null;
-
-    const missionId =
-      asObject.missionId ||
-      asObject.id ||
-      asObject.executionId ||
-      missionIdFromHeader ||
-      '';
-
-    const status = String(
-      asObject.status || parsedResult?.status || 'PENDING',
-    ).toUpperCase() as MissionExecutionResult['status'];
-    const failureReason =
-      asObject.failureReason ||
-      parsedResult?.failureReason ||
-      asObject.error ||
-      (parsedResult?.success === false
-        ? 'Mission execution failed'
-        : undefined);
-
-    return {
-      missionId,
-      status,
-      goal: asObject.goal || '',
-      outputs,
-      failureReason,
-      startedAt: asObject.startedAt || asObject.createdAt,
-      completedAt: asObject.completedAt,
-      auditTrail: asObject.auditTrail,
-    };
-  };
-
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [conversations]);
@@ -305,40 +151,9 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     element.style.height = `${overflowing ? maxHeight : element.scrollHeight}px`;
     element.style.overflowY = overflowing ? 'auto' : 'hidden';
     // Keep the newest dictated words in view once the box stops growing.
-    if (overflowing && isListening) element.scrollTop = element.scrollHeight;
-  }, [input, isListening]);
-
-  useEffect(() => {
-    return () => {
-      clearMissionWatchers();
-      recognitionRef.current?.abort();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setVoiceMode(false);
-      recognitionRef.current?.abort();
-      setConversations([]);
-      setError(null);
-      setHitlReason(null);
-      setCurrentMissionId(null);
-      setPendingIntervention(null);
-      setInterventionNotes('');
-      conversationIdRef.current = newConversationId();
-      sessionStartedAtRef.current = new Date(
-        Date.now() - 2 * 60 * 1000,
-      ).toISOString();
-      setIsDragging(false);
-      if (modalRef.current) {
-        modalRef.current.style.left = '';
-        modalRef.current.style.top = '';
-      }
-      missionResolvedRef.current = true;
-      missionWatchIdRef.current = null;
-      clearMissionWatchers();
-    }
-  }, [isOpen]);
+    if (overflowing && speech.listening)
+      element.scrollTop = element.scrollHeight;
+  }, [input, speech.listening]);
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
@@ -403,108 +218,6 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     setIsDragging(true);
   };
 
-  const submitMissionRequest = async (
-    goal: string,
-  ): Promise<MissionExecutionResult> => {
-    if (isClinician && !patientId?.trim()) {
-      throw new Error('Select a patient before submitting.');
-    }
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Tenant-ID': tenantId,
-      ...(agentConfig.headers || {}),
-    };
-
-    if (accessToken) {
-      headers.Authorization = `Bearer ${accessToken}`;
-    }
-
-    const authenticatedHeaders = await getAuthenticatedHeaders(headers);
-
-    // Use extended timeout for AI processing (can involve complex FHIR queries)
-    const response = await fetchWithTimeout(agentConfig.endpoint, {
-      method: 'POST',
-      headers: authenticatedHeaders,
-      body: JSON.stringify({
-        goal,
-        context: {
-          channel: isClinician ? 'ehr-widget' : 'patient-portal',
-          ...(isClinician ? { conversationId: conversationIdRef.current } : {}),
-          ...(agentConfig.missionContext || {}),
-          patientId: patientId?.trim(),
-        },
-      }),
-      timeout: 75000, // 75 seconds for initial mission creation (with buffer for polling)
-    });
-
-    const parsed = parseJsonSafely(await response.text());
-
-    if (!response.ok) {
-      throw new Error(
-        extractOperationOutcomeText(parsed) ||
-          parsed.message ||
-          `Failed to create mission (${response.status})`,
-      );
-    }
-
-    return normalizeMissionPayload(parsed, response.headers);
-  };
-
-  const agentApiUrl = (path: string): string => {
-    const endpoint = agentConfig.endpoint;
-    if (/^https?:\/\//i.test(endpoint)) {
-      try {
-        return `${new URL(endpoint).origin}${path}`;
-      } catch {
-        return path;
-      }
-    }
-    if (endpoint.startsWith('/')) {
-      // Keep a dev proxy prefix such as /api-azure.
-      const match = endpoint.match(/^(\/[^/]+)/);
-      return `${match ? match[1] : ''}${path}`;
-    }
-    return path;
-  };
-
-  const buildAgentHeaders = async (
-    extra: Record<string, string> = {},
-  ): Promise<Record<string, string>> => {
-    const headers: Record<string, string> = {
-      'X-Tenant-ID': tenantId,
-      ...(agentConfig.headers || {}),
-      ...extra,
-    };
-    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-    return getAuthenticatedHeaders(headers);
-  };
-
-  const fetchMissionStatus = async (
-    missionId: string,
-  ): Promise<MissionExecutionResult> => {
-    const authenticatedHeaders = await buildAgentHeaders();
-    const statusUrl = agentApiUrl(
-      `/api/agent/AgentMission/${encodeURIComponent(missionId)}`,
-    );
-
-    // Use 10-second timeout for status checks
-    const response = await fetchWithTimeout(statusUrl, {
-      headers: authenticatedHeaders,
-      timeout: 10000, // 10 seconds for status polling
-    });
-
-    if (!response.ok) {
-      const parsed = parseJsonSafely(await response.text());
-      throw new Error(
-        extractOperationOutcomeText(parsed) ||
-          `Status check failed (${response.status})`,
-      );
-    }
-
-    const parsed = parseJsonSafely(await response.text());
-    return normalizeMissionPayload(parsed, response.headers);
-  };
-
   const addAgentMessage = (responseText: string, metadata?: any) => {
     const parsed = agentConfig.parser
       ? agentConfig.parser({ text: responseText, metadata })
@@ -532,71 +245,9 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     setConversations((prev) => [...prev, agentMessage]);
   };
 
-  // Give SSE a short head start, then use polling if the stream misses an event.
-  const MISSION_WAIT_TIMEOUT_MS = 15000;
-  // Fallback poll cadence after the primary SSE wait times out.
-  const FALLBACK_POLL_INTERVAL_MS = 3000;
-  // Extra polling window after the primary SSE wait times out, before
-  // reporting a timeout to the user.
-  const MISSION_FINAL_TIMEOUT_MS = 60000;
-
-  const clearMissionWatchers = () => {
-    if (overallTimeoutRef.current) clearTimeout(overallTimeoutRef.current);
-    if (finalTimeoutRef.current) clearTimeout(finalTimeoutRef.current);
-    if (fallbackPollIntervalRef.current)
-      clearInterval(fallbackPollIntervalRef.current);
-    overallTimeoutRef.current = undefined;
-    finalTimeoutRef.current = undefined;
-    fallbackPollIntervalRef.current = undefined;
-  };
-
-  const refreshRecordsIfWritten = (mission: MissionExecutionResult) => {
-    const wroteRecords =
-      (mission.outputs?.createdResourceIds?.length ?? 0) > 0 ||
-      approvedWriteRef.current;
-    approvedWriteRef.current = false;
-    if (wroteRecords) {
-      dispatch(fhirApi.util.invalidateTags([...PATIENT_RECORD_TAGS]));
-    }
-  };
-
-  const handleMissionResolution = (mission: MissionExecutionResult) => {
-    if (missionResolvedRef.current) return;
-
-    if (mission.status === 'COMPLETED') {
-      missionResolvedRef.current = true;
-      clearMissionWatchers();
-      refreshRecordsIfWritten(mission);
-      if (mission.outputs?.response) {
-        addAgentMessage(mission.outputs.response, mission.outputs);
-      } else {
-        addAgentMessage(
-          'Mission completed, but no response body was returned.',
-        );
-      }
-      setLoading(false);
-    } else if (mission.status === 'FAILED') {
-      missionResolvedRef.current = true;
-      clearMissionWatchers();
-      setError(mission.failureReason || 'Mission execution failed');
-      setLoading(false);
-    } else if (mission.status === 'AWAITING_INTERVENTION') {
-      if (isClinician) {
-        void resolveClinicianIntervention(mission);
-        return;
-      }
-      missionResolvedRef.current = true;
-      clearMissionWatchers();
-      // HITL (Human-In-The-Loop) triggered - assessment suspended for human review
-      setHitlReason(mission.failureReason || 'Assessment under review');
-      setLoading(false);
-    }
-    // Otherwise still RUNNING/PENDING — keep waiting for the next SSE event or poll tick.
-  };
-
   const loadPendingIntervention = async (
     missionId: string,
-  ): Promise<PendingIntervention | null> => {
+  ): Promise<AgentInterventionPanelIntervention | null> => {
     const headers = await buildAgentHeaders();
     const response = await fetchWithTimeout(
       agentApiUrl(
@@ -624,101 +275,106 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
     };
   };
 
-  const resolveClinicianIntervention = async (
+  const resolveMissionIntervention = async (
     mission: MissionExecutionResult,
-  ) => {
-    let intervention: PendingIntervention | null;
+  ): Promise<
+    MissionInterventionResolution<AgentInterventionPanelIntervention>
+  > => {
+    if (!isClinician) return { outcome: 'suspend' };
+
+    let intervention: AgentInterventionPanelIntervention | null;
     try {
       intervention = await loadPendingIntervention(mission.missionId);
     } catch {
-      return; // Transient — the next SSE event or poll tick retries.
+      return { outcome: 'continue' };
     }
     // No pending row yet means a submitted decision is still resuming the mission.
-    if (!intervention || missionResolvedRef.current) return;
-    missionResolvedRef.current = true;
-    clearMissionWatchers();
-    if (!intervention.steps.length) {
-      intervention.steps = mission.outputs?.proposedPlan?.steps ?? [];
-    }
-    setPendingIntervention(intervention);
-    setLoading(false);
+    if (!intervention) return { outcome: 'continue' };
+    return {
+      outcome: 'suspend',
+      value: {
+        ...intervention,
+        steps: intervention.steps.length
+          ? intervention.steps
+          : (mission.outputs?.proposedPlan?.steps ?? []),
+      },
+    };
   };
 
-  const checkMissionOnce = async (missionId: string) => {
-    if (missionResolvedRef.current) return;
-    try {
-      const mission = await fetchMissionStatus(missionId);
-      handleMissionResolution(mission);
-    } catch {
-      // Transient error — rely on the next SSE event, fallback poll tick, or overall timeout.
-    }
-  };
-
-  const startFallbackPolling = (missionId: string) => {
-    if (fallbackPollIntervalRef.current) return;
-    fallbackPollIntervalRef.current = setInterval(() => {
-      if (missionResolvedRef.current) return;
-      void checkMissionOnce(missionId);
-    }, FALLBACK_POLL_INTERVAL_MS);
-  };
-
-  // Watches a mission for completion primarily via SSE "update AgentMission"
-  // events (see Persona_Integration_Guide.md); only falls back to polling if
-  // the SSE wait times out.
-  const watchMissionForCompletion = (missionId: string) => {
-    clearMissionWatchers();
-    missionResolvedRef.current = false;
-    missionWatchIdRef.current = missionId;
-
-    overallTimeoutRef.current = setTimeout(() => {
-      if (missionResolvedRef.current) return;
-      startFallbackPolling(missionId);
-      finalTimeoutRef.current = setTimeout(() => {
-        if (missionResolvedRef.current) return;
-        missionResolvedRef.current = true;
-        clearMissionWatchers();
+  const handleMissionLifecycleEvent = (event: MissionLifecycleEvent) => {
+    switch (event.type) {
+      case 'submitting':
+        setConversations((prev) => [
+          ...prev,
+          { role: 'user', content: event.goal, timestamp: new Date() },
+        ]);
+        setInput('');
+        setLoading(true);
+        setError(null);
+        setHitlReason(null);
+        break;
+      case 'started':
+        setCurrentMissionId(event.mission.missionId);
+        break;
+      case 'completed':
+        refreshIfWritten(event.mission);
+        if (event.mission.outputs?.response) {
+          addAgentMessage(
+            event.mission.outputs.response,
+            event.mission.outputs,
+          );
+        } else {
+          addAgentMessage(
+            'Mission completed, but no response body was returned.',
+          );
+        }
+        setLoading(false);
+        break;
+      case 'intervention':
+        if (isClinician) {
+          setPendingIntervention(
+            event.value as AgentInterventionPanelIntervention,
+          );
+        } else {
+          // HITL suspends patient assessment until a human review is complete.
+          setHitlReason(
+            event.mission.failureReason || 'Assessment under review',
+          );
+        }
+        setLoading(false);
+        break;
+      case 'failed':
+      case 'request-error':
+        setError(event.message);
+        setLoading(false);
+        break;
+      case 'timeout':
         setError('Request timed out. Please try again.');
         setLoading(false);
-      }, agentConfig.missionTimeoutMs ?? MISSION_FINAL_TIMEOUT_MS);
-    }, MISSION_WAIT_TIMEOUT_MS);
-
-    // Guard against a race where the mission already changed state before we
-    // started watching.
-    void checkMissionOnce(missionId);
+        break;
+    }
   };
 
-  const submitInterventionDecision = async (decision: string) => {
-    if (!pendingIntervention) return;
-    const notes = interventionNotes.trim();
-    if (DECISIONS_REQUIRING_NOTES.has(decision) && !notes) {
-      setError('Please add notes describing what the AI should change.');
-      return;
-    }
-    setIsSubmittingDecision(true);
-    setError(null);
-    try {
-      const headers = await buildAgentHeaders({
-        'Content-Type': 'application/json',
-      });
-      const response = await fetchWithTimeout(
-        agentApiUrl(
-          `/api/agent/AgentInterventionRequest/${encodeURIComponent(pendingIntervention.id)}`,
-        ),
-        {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify({ decision, ...(notes ? { notes } : {}) }),
-          timeout: 15000,
-        },
-      );
-      if (!response.ok) {
-        const parsed = parseJsonSafely(await response.text());
-        throw new Error(
-          extractOperationOutcomeText(parsed) ||
-            parsed.message ||
-            `Unable to submit decision (${response.status})`,
-        );
-      }
+  const missionLifecycle =
+    useAgentMissionLifecycle<AgentInterventionPanelIntervention>({
+      enabled: isOpen,
+      missionTimeoutMs: agentConfig.missionTimeoutMs,
+      submitMission: submitMissionRequest,
+      fetchMissionStatus,
+      onAwaitingIntervention: resolveMissionIntervention,
+      onEvent: handleMissionLifecycleEvent,
+    });
+
+  const interventionDecision = useInterventionDecision({
+    intervention: pendingIntervention,
+    notes: interventionNotes,
+    buildUrl: (id) =>
+      agentApiUrl(
+        `/api/agent/AgentInterventionRequest/${encodeURIComponent(id)}`,
+      ),
+    buildHeaders: () =>
+      buildAgentHeaders({ 'Content-Type': 'application/json' }),
+    onSuccess: ({ decision, notes, missionId }) => {
       setConversations((prev) => [
         ...prev,
         {
@@ -727,214 +383,64 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
           timestamp: new Date(),
         },
       ]);
-      const missionId = pendingIntervention.missionId;
       if (decision === 'approve' || decision === 'retry') {
-        approvedWriteRef.current = true;
+        markApprovedWrite();
       }
       setPendingIntervention(null);
       setInterventionNotes('');
       setLoading(true);
-      watchMissionForCompletion(missionId);
-    } catch (err: any) {
-      setError(err?.message || 'Unable to submit decision. Please try again.');
-    } finally {
-      setIsSubmittingDecision(false);
-    }
-  };
-
-  useSSESubscription({
-    topics: ['AgentMission'],
-    actions: ['update'],
-    autoConnect: isOpen,
-    onEvent: (event) => {
-      if (
-        event.resourceType === 'AgentMission' &&
-        event.resourceId === missionWatchIdRef.current
-      ) {
-        void checkMissionOnce(event.resourceId);
-      }
+      missionLifecycle.watch(missionId);
     },
   });
-
-  const toggleVoiceInput = () => {
-    if (sttConfig.loading || sttConfig.error) return;
-    if (realtimeProvider) {
-      if (realtimeSpeech.isFinalizing) return;
-      if (realtimeSpeech.isListening) realtimeSpeech.stop();
-      else realtimeSpeech.start(input);
-      return;
-    }
-    if (voiceMode) {
-      setVoiceMode(false);
-      recognitionRef.current?.stop();
-      return;
-    }
-    setVoiceMode(true);
-    startListening();
-  };
-
-  const startListening = () => {
-    if (recognitionRef.current) return;
-    const Recognition = getSpeechRecognition();
-    if (!Recognition) return;
-    const recognition = new Recognition();
-    recognition.lang =
-      sttConfig.language === 'auto'
-        ? navigator.language || 'en-US'
-        : sttConfig.language;
-    // Mobile engines repeat earlier words in continuous mode; use one utterance per session
-    // there and let hands-free mode restart listening after each pause.
-    recognition.continuous = !isMobileDevice();
-    recognition.interimResults = true;
-    let committed = input.trim() ? input.trimEnd() : '';
-    let lastFinal = '';
-    let pendingSend: string | null = null;
-    let settleTimer: ReturnType<typeof setTimeout> | undefined;
-    const sendDictation = (text: string) => {
-      clearTimeout(settleTimer);
-      pendingSend = null;
-      recognition.onresult = null;
-      const message = text.replace(VOICE_SEND_PATTERN, '').trim();
-      setInput('');
-      if (message) void sendMessage(message);
-    };
-    recognition.onresult = (event: any) => {
-      clearTimeout(settleTimer);
-      pendingSend = null;
-      let interim = '';
-      for (
-        let index = event.resultIndex;
-        index < event.results.length;
-        index++
-      ) {
-        const text = String(event.results[index][0].transcript || '').trim();
-        if (!text) continue;
-        if (event.results[index].isFinal) {
-          if (text !== lastFinal) {
-            committed = joinWords(committed, text);
-            lastFinal = text;
-          }
-        } else {
-          interim = joinWords(interim, text);
-        }
-      }
-      if (VOICE_SEND_PATTERN.test(committed)) {
-        sendDictation(committed);
-        recognition.stop();
-        return;
-      }
-      const visible = joinWords(committed, interim);
-      setInput(visible);
-      // Some engines finalize late (desktop Chrome) or only on stop (Safari).
-      if (VOICE_SEND_PATTERN.test(visible)) {
-        pendingSend = visible;
-        settleTimer = setTimeout(() => {
-          if (!pendingSend) return;
-          sendDictation(pendingSend);
-          recognition.stop();
-        }, VOICE_SEND_SETTLE_MS);
-      }
-    };
-    recognition.onerror = (event: any) => {
-      if (
-        event.error === 'not-allowed' ||
-        event.error === 'service-not-allowed'
-      ) {
-        setVoiceMode(false);
-        setError(
-          'Microphone access is blocked. Allow microphone access in your browser to use voice input.',
-        );
-      } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-        setVoiceMode(false);
-        setError(`Voice input stopped (${event.error}). Please try again.`);
-      }
-    };
-    recognition.onend = () => {
-      recognitionRef.current = null;
-      if (pendingSend) sendDictation(pendingSend);
-      setIsListening(false);
-    };
-    recognitionRef.current = recognition;
-    setError(null);
-    try {
-      recognition.start();
-      setIsListening(true);
-    } catch {
-      recognitionRef.current = null;
-      setVoiceMode(false);
-      setError('Unable to start voice input. Please try again.');
-    }
-  };
+  const displayError = error || interventionDecision.error || speech.error;
 
   useEffect(() => {
-    if (
-      realtimeProvider ||
-      !isOpen ||
-      !voiceMode ||
-      isListening ||
-      loading ||
-      pendingIntervention
-    )
-      return;
-    // Also restarts after the browser ends a session on its own (e.g. long silence).
-    startListening();
+    return () => {
+      missionLifecycle.cancel();
+    };
+  }, [missionLifecycle.cancel]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      speech.abort();
+      setConversations([]);
+      setError(null);
+      interventionDecision.clearError();
+      setHitlReason(null);
+      setCurrentMissionId(null);
+      setPendingIntervention(null);
+      setInterventionNotes('');
+      conversationIdRef.current = newConversationId();
+      sessionStartedAtRef.current = new Date(
+        Date.now() - 2 * 60 * 1000,
+      ).toISOString();
+      setIsDragging(false);
+      if (modalRef.current) {
+        modalRef.current.style.left = '';
+        modalRef.current.style.top = '';
+      }
+      missionLifecycle.cancel();
+    }
   }, [
-    voiceMode,
-    isListening,
-    loading,
-    pendingIntervention,
-    realtimeProvider,
+    speech.abort,
+    interventionDecision.clearError,
     isOpen,
+    missionLifecycle.cancel,
   ]);
+
+  const submitInterventionDecision = interventionDecision.submitDecision;
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    recognitionRef.current?.stop();
-    realtimeSpeech.stop(false);
+    speech.stop(true);
     await sendMessage(input);
   };
 
-  const sendMessage = async (text: string) => {
+  async function sendMessage(text: string) {
     const message = text.trim();
     if (!message) return;
-
-    const userMessage: ConversationMessage = {
-      role: 'user',
-      content: message,
-      timestamp: new Date(),
-    };
-
-    setConversations((prev) => [...prev, userMessage]);
-    setInput('');
-    setLoading(true);
-    setError(null);
-    setHitlReason(null);
-
-    try {
-      const mission = await submitMissionRequest(message);
-      if (!mission.missionId) {
-        throw new Error('No mission ID returned by the agent service.');
-      }
-
-      setCurrentMissionId(mission.missionId);
-
-      if (mission.status === 'COMPLETED' && mission.outputs?.response) {
-        refreshRecordsIfWritten(mission);
-        addAgentMessage(mission.outputs.response, mission.outputs);
-        setLoading(false);
-        return;
-      }
-
-      if (mission.status === 'FAILED') {
-        throw new Error(mission.failureReason || 'Mission execution failed.');
-      }
-
-      watchMissionForCompletion(mission.missionId);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to send message. Please try again.');
-      setLoading(false);
-    }
-  };
+    await missionLifecycle.submit(message);
+  }
 
   if (!isOpen) return null;
 
@@ -976,55 +482,12 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
       )}
 
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
-        {conversations.length === 0 && mode === 'modal' ? (
-          <div className="text-center py-8 text-gray-500">
-            <p className="text-sm">
-              Ask a question about your health. I&apos;ll help explain your
-              medical information.
-            </p>
-          </div>
-        ) : (
-          conversations.map((msg, idx) => (
-            <div
-              key={idx}
-              className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-            >
-              <div
-                className={
-                  msg.role === 'user'
-                    ? 'max-w-xs md:max-w-md lg:max-w-lg rounded-lg px-4 py-2 bg-blue-600 text-white'
-                    : 'w-full min-w-0 max-w-[90%]'
-                }
-              >
-                {msg.role === 'agent' ? (
-                  <AgentResponseFormatter
-                    response={{
-                      text: msg.content,
-                      confidence: msg.metadata?.confidence || 0.5,
-                      sources: msg.metadata?.sources || [],
-                      disclaimer: msg.metadata?.disclaimer,
-                      executionTimeMs: msg.metadata?.executionTimeMs,
-                      tokensUsed: msg.metadata?.tokensUsed,
-                      costBreakdown: msg.metadata?.costBreakdown,
-                      groundingEvidence: msg.metadata?.groundingEvidence,
-                      reasoningTrace: msg.metadata?.reasoningTrace,
-                    }}
-                    compact={true}
-                    resourceActions={{
-                      allowEdit: isClinician,
-                      editableResourceIds: conversations.flatMap(
-                        (message) => message.metadata?.createdResourceIds || [],
-                      ),
-                      editableSince: sessionStartedAtRef.current,
-                    }}
-                  />
-                ) : (
-                  <p className="text-sm">{msg.content}</p>
-                )}
-              </div>
-            </div>
-          ))
-        )}
+        <AgentConversationTranscript
+          conversations={conversations}
+          mode={mode}
+          isClinician={isClinician}
+          editableSince={sessionStartedAtRef.current}
+        />
 
         {loading && (
           <div className="flex justify-start">
@@ -1038,92 +501,26 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
           </div>
         )}
 
-        {error && (
+        {displayError && (
           <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-2">
-            <p className="text-sm text-red-800">{error}</p>
+            <p className="text-sm text-red-800">{displayError}</p>
           </div>
         )}
 
-        {hitlReason && (
-          <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
-            <div className="flex gap-2">
-              <div className="text-amber-600 mt-0.5">⏳</div>
-              <div className="flex-1">
-                <p className="text-sm font-medium text-amber-900">
-                  Assessment Under Review
-                </p>
-                <p className="text-sm text-amber-800 mt-1">
-                  Your assessment needs a quick human review before it can be
-                  shared.
-                </p>
-                {hitlReason !== 'Assessment under review' && (
-                  <p className="text-xs text-amber-700 mt-2 italic">
-                    Reason: {hitlReason}
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        <AgentInterventionPanel
+          isClinician={isClinician}
+          intervention={pendingIntervention}
+          hitlReason={hitlReason}
+          notes={interventionNotes}
+          isBusy={interventionDecision.isSubmitting}
+          onNotesChange={setInterventionNotes}
+          onDecision={(decision) => void submitInterventionDecision(decision)}
+        />
 
         {currentMissionId && (
           <p className="text-xs text-gray-400">
             Mission ID: {currentMissionId}
           </p>
-        )}
-
-        {isClinician && pendingIntervention && (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3">
-            <p className="text-sm font-semibold text-amber-900">
-              Approval required before saving to the patient record
-            </p>
-            {pendingIntervention.question && (
-              <p className="mt-1 whitespace-pre-wrap text-sm text-amber-900">
-                {pendingIntervention.question}
-              </p>
-            )}
-            {pendingIntervention.steps.length > 0 && (
-              <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-gray-800">
-                {pendingIntervention.steps.map((step, index) => (
-                  <li key={index}>
-                    {step.description || 'Proposed action'}
-                    {step.riskClass && (
-                      <span className="ml-2 rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
-                        {step.riskClass}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            )}
-            <textarea
-              value={interventionNotes}
-              onChange={(event) => setInterventionNotes(event.target.value)}
-              rows={2}
-              placeholder="Notes for the AI (required when requesting changes)"
-              className="mt-3 w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-            />
-            <div className="mt-2 flex flex-wrap gap-2">
-              {pendingIntervention.options.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  disabled={isSubmittingDecision}
-                  onClick={() => void submitInterventionDecision(option)}
-                  className={`rounded-md px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
-                    option === 'approve'
-                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                      : option === 'reject' || option === 'cancel'
-                        ? 'border border-red-200 bg-white text-red-700 hover:bg-red-50'
-                        : 'border border-amber-300 bg-white text-amber-900 hover:bg-amber-100'
-                  }`}
-                >
-                  {DECISION_LABELS[option] ||
-                    option.charAt(0).toUpperCase() + option.slice(1)}
-                </button>
-              ))}
-            </div>
-          </div>
         )}
 
         <div ref={messagesEndRef} />
@@ -1152,59 +549,61 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
             disabled={
               loading ||
               !!pendingIntervention ||
-              realtimeSpeech.isListening ||
-              realtimeSpeech.isFinalizing
+              (speech.realtimeProvider &&
+                (speech.listening || speech.finalizing))
             }
             // min-h matches the stacked mic + Send buttons (2 × h-10 + gap-2).
             className="min-h-[5.5rem] flex-1 resize-none px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 text-sm"
           />
           <div className="flex w-24 shrink-0 flex-col justify-end gap-2 self-end">
-            {speechSupported && (
+            {speech.speechSupported && (
               <button
                 type="button"
-                onClick={toggleVoiceInput}
+                onClick={speech.toggle}
                 disabled={
-                  sttConfig.loading ||
-                  Boolean(sttConfig.error) ||
-                  realtimeSpeech.isFinalizing ||
-                  (!voiceMode && (loading || !!pendingIntervention))
+                  speech.config.loading ||
+                  Boolean(speech.config.error) ||
+                  speech.finalizing ||
+                  (!speech.voiceMode && (loading || !!pendingIntervention))
                 }
                 className={`flex h-10 w-full items-center justify-center rounded-lg border transition-colors disabled:opacity-50 ${
-                  isListening
+                  speech.listening
                     ? 'animate-pulse border-red-300 bg-red-600 text-white hover:bg-red-700'
-                    : voiceMode
+                    : speech.voiceMode
                       ? 'border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-200'
                       : 'border-gray-300 bg-white text-gray-600 hover:border-blue-400 hover:text-blue-600'
                 }`}
                 title={
-                  realtimeProvider
-                    ? realtimeSpeech.isConnecting
+                  speech.realtimeProvider
+                    ? speech.connecting
                       ? 'Connecting to voice input'
-                      : realtimeSpeech.isFinalizing
+                      : speech.finalizing
                         ? 'Finishing voice transcription'
-                        : isListening
+                        : speech.listening
                           ? 'Stop voice input'
                           : 'Start voice input'
-                    : voiceMode
+                    : speech.voiceMode
                       ? 'End voice mode'
                       : 'Start voice input'
                 }
                 aria-label={
-                  realtimeProvider
-                    ? realtimeSpeech.isConnecting
+                  speech.realtimeProvider
+                    ? speech.connecting
                       ? 'Connecting to voice input'
-                      : realtimeSpeech.isFinalizing
+                      : speech.finalizing
                         ? 'Finishing voice transcription'
-                        : isListening
+                        : speech.listening
                           ? 'Stop voice input'
                           : 'Start voice input'
-                    : voiceMode
+                    : speech.voiceMode
                       ? 'End voice mode'
                       : 'Start voice input'
                 }
-                aria-pressed={realtimeProvider ? isListening : voiceMode}
+                aria-pressed={
+                  speech.realtimeProvider ? speech.listening : speech.voiceMode
+                }
               >
-                {realtimeSpeech.isConnecting || realtimeSpeech.isFinalizing ? (
+                {speech.connecting || speech.finalizing ? (
                   <svg
                     className="h-5 w-5 animate-spin"
                     xmlns="http://www.w3.org/2000/svg"
@@ -1255,13 +654,13 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
           </div>
         </form>
 
-        {(sttConfig.error || realtimeSpeech.error) && (
+        {(speech.config.error || speech.error) && (
           <p role="alert" className="mt-2 text-xs text-red-700">
-            {sttConfig.error || realtimeSpeech.error}
-            {sttConfig.error && (
+            {speech.config.error || speech.error}
+            {speech.config.error && (
               <button
                 type="button"
-                onClick={sttConfig.retry}
+                onClick={speech.config.retry}
                 className="ml-2 font-semibold underline"
               >
                 Retry voice configuration
@@ -1269,25 +668,25 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
             )}
           </p>
         )}
-        {realtimeSpeech.isConnecting && realtimeProvider ? (
+        {speech.connecting && speech.realtimeProvider ? (
           <p role="status" className="mt-2 text-xs font-medium text-blue-700">
             Connecting to voice transcription…
           </p>
-        ) : realtimeSpeech.isFinalizing && realtimeProvider ? (
+        ) : speech.finalizing && speech.realtimeProvider ? (
           <p role="status" className="mt-2 text-xs font-medium text-blue-700">
             Finishing voice transcription…
           </p>
-        ) : isListening && realtimeProvider ? (
+        ) : speech.listening && speech.realtimeProvider ? (
           <p className="mt-2 text-xs font-medium text-red-600">
             Listening... Tap the microphone to stop. Review the transcript, then
             press Send.
           </p>
-        ) : isListening ? (
+        ) : speech.listening ? (
           <p className="mt-2 text-xs font-medium text-red-600">
             Listening… say “{ASSISTANT_NAME}, over to you” to send. Tap the
             microphone to end voice mode and review the text first.
           </p>
-        ) : voiceMode ? (
+        ) : speech.voiceMode ? (
           <p className="mt-2 text-xs font-medium text-amber-700">
             Voice paused —{' '}
             {pendingIntervention

@@ -9,13 +9,15 @@ import {
 import { MedicationRequest } from 'fhir/r5';
 import { getOperationOutcomeMessage } from '../../utils/fhirError';
 import ConfirmationDialog from '../../components/common/ConfirmationDialog';
+import { getPatientDisplayName } from '../../utils/patientDisplayName';
+import { PatientOutletContext } from '../../types/patientOutletContext';
 
 const MedicationRequestCrudPage: React.FC = () => {
   const { id: patientId, resourceId } = useParams<{
     id: string;
     resourceId?: string;
   }>();
-  const patient = useOutletContext<any>();
+  const { patient } = useOutletContext<PatientOutletContext>();
   const navigate = useNavigate();
 
   // Track whether we're in view mode or edit mode
@@ -42,9 +44,7 @@ const MedicationRequestCrudPage: React.FC = () => {
     },
     subject: {
       reference: `Patient/${patientId}`,
-      display: `${patient?.name?.[0]?.given?.[0] || ''} ${
-        patient?.name?.[0]?.family || ''
-      }`,
+      display: getPatientDisplayName(patient),
     },
     authoredOn: new Date().toISOString(),
     dosageInstruction: [
@@ -339,8 +339,8 @@ const MedicationRequestCrudPage: React.FC = () => {
           </h2>
           <p className="text-gray-600">
             {!resourceId
-              ? `Creating new medication request for ${patient?.name?.[0]?.given?.[0]} ${patient?.name?.[0]?.family}`
-              : `${patient?.name?.[0]?.given?.[0]} ${patient?.name?.[0]?.family}'s medication request`}
+              ? `Creating new medication request for ${getPatientDisplayName(patient)}`
+              : `${getPatientDisplayName(patient)}'s medication request`}
           </p>
         </div>
         {resourceId && (

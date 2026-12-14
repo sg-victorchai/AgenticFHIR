@@ -10,6 +10,14 @@ import {
 import { RootState } from '../store';
 import { getOperationOutcomeMessage } from '../utils/fhirError';
 import AiConsultPatientPicker from '../components/clinician/AiConsultPatientPicker';
+import {
+  applyCallPatient,
+  applyCollectPayment,
+  applyMedicationDispense,
+  applyStartConsult,
+  classifyEncounter,
+  QueueStage,
+} from '../components/patient-queue/queueModel';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -50,67 +58,7 @@ const getChiefComplaint = (encounter: Encounter): string =>
 const getEncounterClass = (encounter: Encounter): string =>
   encounter.class?.[0]?.coding?.[0]?.display || '—';
 
-// ─── Location-based stage logic ───────────────────────────────────────────────
-
-type QueueStage =
-  | 'awaiting-triage'
-  | 'awaiting-clinician'
-  | 'waiting-patient'
-  | 'in-consultation'
-  | 'awaiting-medication'
-  | 'awaiting-billing'
-  | 'completed'
-  | 'cancelled';
-
-const getLocId = (loc: any): string =>
-  loc?.location?.identifier?.value ||
-  (loc?.location?.reference
-    ? ((loc.location.reference as string).split('/').pop() ?? '')
-    : '') ||
-  '';
-
-const getCurrentLocation = (enc: Encounter): any => {
-  const locs = (enc.location || []) as any[];
-  const active = locs.find((l) => l.status === 'active');
-  if (active) return active;
-  for (let i = locs.length - 1; i >= 0; i--) {
-    if (locs[i].status === 'planned') return locs[i];
-  }
-  return locs[locs.length - 1] ?? null;
-};
-
-const classifyEncounter = (enc: Encounter): QueueStage => {
-  if (enc.status === 'cancelled') return 'cancelled';
-
-  const locs = (enc.location || []) as any[];
-
-  // Location entries are the source of truth for intermediate stages.
-  // Checking Encounter.status first would cause HAPI-auto-completed encounters
-  // to skip medication and billing stages entirely.
-  if (locs.length > 0) {
-    const loc = getCurrentLocation(enc);
-    if (loc) {
-      const id = getLocId(loc);
-      if (id === 'triage')
-        return loc.status === 'completed'
-          ? 'awaiting-clinician'
-          : 'awaiting-triage';
-      if (id === 'waiting-room') return 'awaiting-clinician';
-      if (id === 'in-consultation')
-        return loc.status === 'active' ? 'in-consultation' : 'waiting-patient';
-      if (id === 'medication') return 'awaiting-medication';
-      if (id === 'billing')
-        return loc.status === 'completed' ? 'completed' : 'awaiting-billing';
-    }
-  }
-
-  // No location data — fall back to Encounter.status
-  if (['completed', 'finished', 'discharged'].includes(enc.status as string))
-    return 'completed';
-  return enc.status === 'in-progress'
-    ? 'awaiting-clinician'
-    : 'awaiting-triage';
-};
+// ─── Location-based stage presentation ───────────────────────────────────────
 
 const STAGE_HEADER_CLS: Record<QueueStage, string> = {
   'awaiting-triage': 'bg-amber-50 border-amber-200',
@@ -143,88 +91,6 @@ const STAGE_LABEL: Record<QueueStage, string> = {
   'awaiting-billing': 'Awaiting Billing',
   completed: 'Completed',
   cancelled: 'Cancelled',
-};
-
-const nowISO = () => new Date().toISOString();
-
-const applyCallPatient = (enc: Encounter): Encounter => {
-  const locs = [...((enc.location || []) as any[])];
-  const idx = locs.reduceRight(
-    (found, l, i) =>
-      found === -1 && getLocId(l) === 'waiting-room' && l.status === 'active'
-        ? i
-        : found,
-    -1,
-  );
-  if (idx >= 0) {
-    locs[idx] = {
-      ...locs[idx],
-      status: 'completed',
-      period: { start: nowISO(), end: nowISO() },
-    };
-  }
-  locs.push({
-    location: { identifier: { value: 'in-consultation' } },
-    status: 'planned',
-  });
-  return { ...enc, location: locs as any };
-};
-
-const applyStartConsult = (enc: Encounter): Encounter => {
-  const locs = [...((enc.location || []) as any[])];
-  const idx = locs.reduceRight(
-    (found, l, i) =>
-      found === -1 &&
-      getLocId(l) === 'in-consultation' &&
-      l.status === 'planned'
-        ? i
-        : found,
-    -1,
-  );
-  if (idx >= 0) {
-    locs[idx] = { ...locs[idx], status: 'active', period: { start: nowISO() } };
-  }
-  return { ...enc, location: locs as any };
-};
-
-const applyMedicationDispense = (enc: Encounter): Encounter => {
-  const locs = [...((enc.location || []) as any[])];
-  const idx = locs.reduceRight(
-    (found, l, i) =>
-      found === -1 && getLocId(l) === 'medication' && l.status === 'planned'
-        ? i
-        : found,
-    -1,
-  );
-  if (idx >= 0)
-    locs[idx] = {
-      ...locs[idx],
-      status: 'completed',
-      period: { start: nowISO(), end: nowISO() },
-    };
-  locs.push({
-    location: { identifier: { value: 'billing' } },
-    status: 'planned',
-  });
-  return { ...enc, status: 'in-progress', location: locs as any } as Encounter;
-};
-
-const applyCollectPayment = (enc: Encounter): Encounter => {
-  const locs = [...((enc.location || []) as any[])];
-  const idx = locs.reduceRight(
-    (found, l, i) =>
-      found === -1 && getLocId(l) === 'billing' && l.status === 'planned'
-        ? i
-        : found,
-    -1,
-  );
-  if (idx >= 0)
-    locs[idx] = {
-      ...locs[idx],
-      status: 'completed',
-      period: { start: nowISO(), end: nowISO() },
-    };
-  return { ...enc, status: 'completed', location: locs as any } as Encounter;
 };
 
 // ─── Row component ────────────────────────────────────────────────────────────
