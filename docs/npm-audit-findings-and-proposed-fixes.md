@@ -32,25 +32,25 @@ This maps each direct library change to its code/API migration. Paths are relati
 
 ### Exact Resolved Version Changes
 
-| Library/package | Before (resolved) | After (resolved) | Corresponding page/source updated? |
-| --- | --- | --- | --- |
-| Root `react-router-dom` | 6.30.0 | 7.18.7 | No. Existing declarative routes remain in [routes.tsx](../fhirweb-spa/src/routes.tsx) and [main.tsx](../fhirweb-spa/src/main.tsx). Route tests pass. |
-| Root `react-router` | 6.30.0 | 7.18.7 | No. Transitive router implementation upgrade only. |
-| SPA `react-router-dom` | 6.30.4 | 7.18.7 | No. Existing declarative page routes remain compatible; route and page tests pass. |
-| SPA `react-router` | 6.30.4 | 7.18.7 | No. Transitive router implementation upgrade only. |
-| `@remix-run/router` | Root 1.23.0; SPA 1.23.3 | Removed from both lockfiles | No. React Router v7 no longer uses this package. |
-| `fhir-kit-client` | 1.9.2 | 2.0.3 | Yes, shared FHIR client setup changed; see the detail table below. Calling pages continue through the shared factory. |
-| `fhirclient` | 2.6.3 | 3.0.2 | Yes. SMART launch, callback, and token-consuming pages/services migrated to v3 browser exports; see below. |
-| `isomorphic-webcrypto` | 2.3.8 | Removed | No page-specific change for this package. Removed with the `fhirclient` v3 upgrade, along with its optional Expo/React Native dependency tree. |
-| `eslint` | 8.57.1 | 9.39.5 | No runtime page changes. Added a project-local flat config and updated the lint script. |
-| `@eslint/js` | 8.57.1 (transitive) | 9.39.5 (direct dev dependency) | No page changes; used by ESLint's local flat config. |
-| `@typescript-eslint/eslint-plugin` | 6.21.0 | 8.76.0 | No runtime page changes; lint tooling only. |
-| `@typescript-eslint/parser` | 6.21.0 | 8.76.0 | No runtime page changes; lint tooling only. |
-| `eslint-plugin-react-hooks` | 4.6.2 | 5.2.0 | No runtime page changes. Hook-using mocks were named in [ChangeSetSandboxViews.test.tsx](../fhirweb-spa/src/components/service-builder/ChangeSetSandboxViews.test.tsx). |
-| `vite` | 7.3.6 | 8.4.3 | No page source changes. Existing Vite configuration and entry points build with Vite 8/Rolldown. |
-| `@vitejs/plugin-react` | 5.2.0 | 5.2.0 | No resolved-version change; manifest range tightened from `^5.0.0` to `^5.2.0` for Vite 8 compatibility. No page changes. |
-| `postcss` | 8.5.19 | 8.5.35 | No page or stylesheet source changes; dependency/lockfile update only. |
-| `vitest` | 4.1.10 | 4.1.12 | No test API migration; existing tests run on the updated runner. |
+| Library/package                    | Before (resolved)       | After (resolved)               | Corresponding page/source updated?                                                                                                                                      |
+| ---------------------------------- | ----------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Root `react-router-dom`            | 6.30.0                  | 7.18.7                         | No. Existing declarative routes remain in [routes.tsx](../fhirweb-spa/src/routes.tsx) and [main.tsx](../fhirweb-spa/src/main.tsx). Route tests pass.                    |
+| Root `react-router`                | 6.30.0                  | 7.18.7                         | No. Transitive router implementation upgrade only.                                                                                                                      |
+| SPA `react-router-dom`             | 6.30.4                  | 7.18.7                         | No. Existing declarative page routes remain compatible; route and page tests pass.                                                                                      |
+| SPA `react-router`                 | 6.30.4                  | 7.18.7                         | No. Transitive router implementation upgrade only.                                                                                                                      |
+| `@remix-run/router`                | Root 1.23.0; SPA 1.23.3 | Removed from both lockfiles    | No. React Router v7 no longer uses this package.                                                                                                                        |
+| `fhir-kit-client`                  | 1.9.2                   | 2.0.3                          | Yes, shared FHIR client setup changed; see the detail table below. Calling pages continue through the shared factory.                                                   |
+| `fhirclient`                       | 2.6.3                   | 3.0.2                          | Yes. SMART launch, callback, and token-consuming pages/services migrated to v3 browser exports; see below.                                                              |
+| `isomorphic-webcrypto`             | 2.3.8                   | Removed                        | No page-specific change for this package. Removed with the `fhirclient` v3 upgrade, along with its optional Expo/React Native dependency tree.                          |
+| `eslint`                           | 8.57.1                  | 9.39.5                         | No runtime page changes. Added a project-local flat config and updated the lint script.                                                                                 |
+| `@eslint/js`                       | 8.57.1 (transitive)     | 9.39.5 (direct dev dependency) | No page changes; used by ESLint's local flat config.                                                                                                                    |
+| `@typescript-eslint/eslint-plugin` | 6.21.0                  | 8.76.0                         | No runtime page changes; lint tooling only.                                                                                                                             |
+| `@typescript-eslint/parser`        | 6.21.0                  | 8.76.0                         | No runtime page changes; lint tooling only.                                                                                                                             |
+| `eslint-plugin-react-hooks`        | 4.6.2                   | 5.2.0                          | No runtime page changes. Hook-using mocks were named in [ChangeSetSandboxViews.test.tsx](../fhirweb-spa/src/components/service-builder/ChangeSetSandboxViews.test.tsx). |
+| `vite`                             | 7.3.6                   | 8.4.3                          | No page source changes. Existing Vite configuration and entry points build with Vite 8/Rolldown.                                                                        |
+| `@vitejs/plugin-react`             | 5.2.0                   | 5.2.0                          | No resolved-version change; manifest range tightened from `^5.0.0` to `^5.2.0` for Vite 8 compatibility. No page changes.                                               |
+| `postcss`                          | 8.5.19                  | 8.5.35                         | No page or stylesheet source changes; dependency/lockfile update only.                                                                                                  |
+| `vitest`                           | 4.1.10                  | 4.1.12                         | No test API migration; existing tests run on the updated runner.                                                                                                        |
 
 Other transitive packages were refreshed in the two lockfiles by npm's compatible audit fixes. They required no direct page/source migration; the affected-package and advisory inventory above records those findings.
 

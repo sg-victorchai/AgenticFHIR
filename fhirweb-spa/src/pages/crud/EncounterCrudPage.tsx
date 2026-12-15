@@ -30,6 +30,7 @@ const EncounterCrudPage: React.FC = () => {
   // State to control view/edit mode - new records start in edit mode, existing in view mode
   const [isEditMode, setIsEditMode] = useState<boolean>(!resourceId);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+  const [isDeletePending, setIsDeletePending] = useState(false);
 
   // State for form groups - using the required 6 groups for Encounter
   const [formGroups] = useState<FormGroup[]>([
@@ -125,7 +126,7 @@ const EncounterCrudPage: React.FC = () => {
   const { data: existingResource, isLoading: isLoadingResource } =
     useGetResourceByIdQuery(
       { resourceType: 'Encounter', id: resourceId || '' },
-      { skip: !resourceId },
+      { skip: !resourceId || isDeletePending },
     );
 
   // Mutations
@@ -700,6 +701,7 @@ const EncounterCrudPage: React.FC = () => {
   const handleDelete = async () => {
     if (!resourceId) return;
 
+    setIsDeletePending(true);
     try {
       await deleteResource({
         resourceType: 'Encounter',
@@ -707,6 +709,7 @@ const EncounterCrudPage: React.FC = () => {
       });
       navigate(`/patient/${patientId}/encounter`);
     } catch (error) {
+      setIsDeletePending(false);
       console.error('Error deleting encounter:', error);
       alert(
         getOperationOutcomeMessage(error) ||

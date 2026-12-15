@@ -193,4 +193,53 @@ describe('ObservationCrudPage characterization', () => {
       '/patient/patient-123/observation',
     );
   });
+
+  it('pauses the detail query while deleting before navigating away', async () => {
+    let finishDelete: (() => void) | undefined;
+    mocks.useParams.mockReturnValue({
+      id: 'patient-123',
+      resourceId: 'observation-456',
+    });
+    mocks.useGetResourceByIdQuery.mockReturnValue({
+      data: {
+        resourceType: 'Observation',
+        id: 'observation-456',
+        status: 'final',
+        code: { text: 'Regression observation' },
+        subject: { reference: 'Patient/patient-123' },
+        effectiveDateTime: '2026-12-15T00:00:00.000Z',
+        valueString: 'test value',
+      },
+      isLoading: false,
+    });
+    mocks.deleteResource.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishDelete = resolve;
+        }),
+    );
+
+    render(<ObservationCrudPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete observation' }));
+
+    await waitFor(() => {
+      expect(mocks.useGetResourceByIdQuery).toHaveBeenLastCalledWith(
+        { resourceType: 'Observation', id: 'observation-456' },
+        { skip: true },
+      );
+    });
+    expect(mocks.deleteResource).toHaveBeenCalledWith({
+      resourceType: 'Observation',
+      id: 'observation-456',
+    });
+
+    finishDelete?.();
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith(
+        '/patient/patient-123/observation',
+      ),
+    );
+  });
 });
