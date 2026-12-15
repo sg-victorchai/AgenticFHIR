@@ -1,5 +1,5 @@
-import FHIR from 'fhirclient';
-import Client from 'fhir-kit-client';
+import { ready } from 'fhirclient/browser';
+import { Client } from 'fhir-kit-client';
 
 // Check if we're in a SMART context
 export const isSMARTContext = (): boolean => {
@@ -51,7 +51,7 @@ export const isSMARTContext = (): boolean => {
 // Get the SMART client instance
 export const getSMARTClient = async () => {
   try {
-    const client = await FHIR.oauth2.ready();
+    const client = await ready();
     return client;
   } catch (error) {
     console.error('Error initializing SMART client:', error);

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import FHIR from 'fhirclient';
+import { ready } from 'fhirclient/browser';
 import { useFHIR } from '../contexts/FHIRContext';
 
 const HomePage: React.FC = () => {
@@ -19,7 +19,7 @@ const HomePage: React.FC = () => {
         try {
           // Complete the OAuth flow and get the SMART client
           console.log('SmartOnFHIR - Calling FHIR.oauth2.ready()');
-          const smartClient = await FHIR.oauth2.ready();
+          const smartClient = await ready();
           console.log(
             'SmartOnFHIR - OAuth ready, server:',
             smartClient.state.serverUrl,

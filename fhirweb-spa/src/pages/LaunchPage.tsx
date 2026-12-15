@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import FHIR from 'fhirclient';
+import { authorize } from 'fhirclient/browser';
 
 const LaunchPage: React.FC = () => {
   const navigate = useNavigate();
@@ -11,7 +11,7 @@ const LaunchPage: React.FC = () => {
     const handleLaunch = async () => {
       try {
         // SMART on FHIR authorization with EHR launch
-        await FHIR.oauth2.authorize({
+        await authorize({
           clientId: import.meta.env.VITE_SMART_CLIENT_ID || 'your-client-id',
           scope: 'launch launch/patient patient/*.read openid fhirUser',
           redirectUri: window.location.origin + '/smartapp/',

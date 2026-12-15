@@ -150,7 +150,9 @@ export const getDataAssetDetails = async (
     client
       .read({ resourceType: 'StructureDefinition', id: resource.type })
       .then(
-        (definition) => ({ definition: definition as StructureDefinitionData }),
+        (definition: unknown) => ({
+          definition: definition as StructureDefinitionData,
+        }),
         (error: unknown) => ({ error: errorMessage(error) }),
       ),
     Promise.all(

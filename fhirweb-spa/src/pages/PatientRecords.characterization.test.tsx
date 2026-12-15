@@ -20,10 +20,8 @@ vi.mock('react-redux', () => ({
   useSelector: (select: any) =>
     select({ auth: { user: { id: 'clinician-1' } } }),
 }));
-vi.mock('fhirclient', () => ({
-  default: {
-    oauth2: { ready: vi.fn().mockRejectedValue(new Error('No SMART session')) },
-  },
+vi.mock('fhirclient/browser', () => ({
+  ready: vi.fn().mockRejectedValue(new Error('No SMART session')),
 }));
 vi.mock('../services/auth/oidc', () => ({
   getAuthenticatedHeaders: async (headers: Record<string, string>) => ({

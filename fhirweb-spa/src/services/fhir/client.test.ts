@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ search: vi.fn(), operation: vi.fn() }));
 
 vi.mock('fhir-kit-client', () => ({
-  default: class {
+  Client: class {
     search = mocks.search;
     operation = mocks.operation;
   },

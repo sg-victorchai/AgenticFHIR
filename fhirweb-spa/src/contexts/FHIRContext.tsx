@@ -1,10 +1,9 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import Client from 'fhir-kit-client';
 import { createFHIRClient } from '../services/fhir/client';
 import { oidcUserManager } from '../services/auth/oidc';
 
 interface FHIRContextType {
-  client: Client | null;
+  client: Awaited<ReturnType<typeof createFHIRClient>> | null;
   isLoading: boolean;
   error: Error | null;
   reinitializeClient: () => Promise<void>;
@@ -22,7 +21,9 @@ export const useFHIR = () => useContext(FHIRContext);
 export const FHIRProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [client, setClient] = useState<Client | null>(null);
+  const [client, setClient] = useState<Awaited<
+    ReturnType<typeof createFHIRClient>
+  > | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 

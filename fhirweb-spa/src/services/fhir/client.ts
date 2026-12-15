@@ -1,4 +1,4 @@
-import Client from 'fhir-kit-client';
+import { Client } from 'fhir-kit-client';
 import { createAuthenticatedFHIRClient, isSMARTContext } from './smartClient';
 import { getAuthenticatedHeaders } from '../auth/oidc';
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
@@ -33,7 +33,7 @@ console.log(
 );
 
 // Create FHIR client
-export const createFHIRClient = async (): Promise<Client> => {
+export const createFHIRClient = async (): Promise<any> => {
   // Check if running in SMART context
   if (isSMARTContext()) {
     // Use SMART authenticated client
