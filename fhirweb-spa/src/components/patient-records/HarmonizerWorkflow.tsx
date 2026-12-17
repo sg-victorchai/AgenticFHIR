@@ -64,9 +64,7 @@ const HARMONIZER_PERSONA_ID = 'clinical-docs-harmonizer';
 const HARMONIZER_IMPORT_URL =
   import.meta.env.VITE_HARMONIZER_IMPORT_URL ||
   `${AGENT_API_BASE_URL}/api/persona/DataPipelinePersona/${HARMONIZER_PERSONA_ID}/$execute`;
-const HARMONIZER_STATUS_URL_BASE =
-  import.meta.env.VITE_HARMONIZER_STATUS_URL_BASE ||
-  `${AGENT_API_BASE_URL}/api/persona/DataPipelinePersona/${HARMONIZER_PERSONA_ID}/$status`;
+const HARMONIZER_STATUS_URL_BASE = `${AGENT_API_BASE_URL}/api/persona/DataPipelinePersona/${HARMONIZER_PERSONA_ID}/$status`;
 const harmonizerReviewService =
   createHarmonizerReviewService(AGENT_API_BASE_URL);
 const HARMONIZER_POLL_INTERVAL_MS = 3000;

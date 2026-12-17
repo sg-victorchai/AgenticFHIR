@@ -1,12 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useDispatch } from 'react-redux';
-import { Patient } from 'fhir/r5';
-import { useSearchPatientsQuery } from '../../services/fhir/client';
+import { useDispatch, useSelector } from 'react-redux';
+import type { Patient } from 'fhir/r5';
+import {
+  createFHIRClient,
+  useSearchPatientsQuery,
+} from '../../services/fhir/client';
+import { RootState } from '../../store';
 import { setRole } from '../../store/slices/uiSlice';
 import { getOperationOutcomeMessage } from '../../utils/fhirError';
-import { getRecentPatients } from '../../utils/recentPatients';
+import {
+  createRecentPatientScope,
+  getRecentPatientIds,
+} from '../../utils/recentPatients';
 
 const patientDisplayName = (patient: Patient) => {
   const name = patient.name?.[0];
@@ -23,8 +30,17 @@ export const AiConsultPatientPicker: React.FC<{
 }> = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const dispatch = useDispatch();
+  const userId = useSelector((state: RootState) => state.auth.user?.id);
+  const recentPatientScope = createRecentPatientScope(userId);
   const [term, setTerm] = useState('');
   const [debouncedTerm, setDebouncedTerm] = useState('');
+  const [recentPatients, setRecentPatients] = useState<
+    Array<Patient & { id: string }>
+  >([]);
+  const [recentPatientsScope, setRecentPatientsScope] = useState<string | null>(
+    null,
+  );
+  const [isLoadingRecentPatients, setIsLoadingRecentPatients] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedTerm(term.trim()), 350);
@@ -50,7 +66,68 @@ export const AiConsultPatientPicker: React.FC<{
   const results = (data?.entry ?? [])
     .map((entry) => entry.resource as Patient)
     .filter((patient) => patient?.id);
-  const recentPatients = isOpen ? getRecentPatients() : [];
+
+  useEffect(() => {
+    if (!isOpen || debouncedTerm.length >= 2) {
+      setRecentPatients([]);
+      setRecentPatientsScope(null);
+      setIsLoadingRecentPatients(false);
+      return;
+    }
+
+    let active = true;
+    const patientIds = getRecentPatientIds(recentPatientScope);
+    setRecentPatients([]);
+    setRecentPatientsScope(null);
+
+    if (patientIds.length === 0) {
+      setIsLoadingRecentPatients(false);
+      setRecentPatientsScope(recentPatientScope);
+      return () => {
+        active = false;
+      };
+    }
+
+    setIsLoadingRecentPatients(true);
+    const loadRecentPatients = async () => {
+      try {
+        const client = await createFHIRClient();
+        const patients = await Promise.all(
+          patientIds.map(async (id) => {
+            try {
+              return (await client.read({
+                resourceType: 'Patient',
+                id,
+              })) as Patient;
+            } catch {
+              return null;
+            }
+          }),
+        );
+        if (active) {
+          setRecentPatients(
+            patients.filter(
+              (patient): patient is Patient & { id: string } =>
+                typeof patient?.id === 'string' && patient.id.length > 0,
+            ),
+          );
+          setRecentPatientsScope(recentPatientScope);
+        }
+      } catch {
+        if (active) {
+          setRecentPatients([]);
+          setRecentPatientsScope(recentPatientScope);
+        }
+      } finally {
+        if (active) setIsLoadingRecentPatients(false);
+      }
+    };
+
+    void loadRecentPatients();
+    return () => {
+      active = false;
+    };
+  }, [isOpen, debouncedTerm, recentPatientScope]);
 
   if (!isOpen) return null;
 
@@ -147,6 +224,11 @@ export const AiConsultPatientPicker: React.FC<{
                 </button>
               ))
             )
+          ) : isLoadingRecentPatients ||
+            recentPatientsScope !== recentPatientScope ? (
+            <p className="px-3 py-4 text-sm text-gray-500">
+              Loading recent patients…
+            </p>
           ) : recentPatients.length > 0 ? (
             <>
               <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
@@ -161,11 +243,11 @@ export const AiConsultPatientPicker: React.FC<{
                 >
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium text-gray-900">
-                      {patient.name}
+                      {patientDisplayName(patient)}
                     </span>
-                    {patient.mrn && (
+                    {patient.identifier?.[0]?.value && (
                       <span className="block text-xs text-gray-500">
-                        {patient.mrn}
+                        {patient.identifier[0].value}
                       </span>
                     )}
                   </span>

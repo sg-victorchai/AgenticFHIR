@@ -5,6 +5,7 @@ import { RootState } from '../../store';
 import { logout } from '../../store/slices/authSlice';
 import { clearRole } from '../../store/slices/uiSlice';
 import { hasRealmRole, signOut } from '../../services/auth/oidc';
+import { clearRecentPatientCache } from '../../utils/recentPatients';
 
 const Header: React.FC = () => {
   const dispatch = useDispatch();
@@ -23,6 +24,7 @@ const Header: React.FC = () => {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const handleLogout = () => {
+    clearRecentPatientCache();
     dispatch(logout());
     dispatch(clearRole());
     void signOut().catch((error) => {

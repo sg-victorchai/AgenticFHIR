@@ -4,6 +4,7 @@ import { RootState } from '../../store';
 import { logout } from '../../store/slices/authSlice';
 import { clearRole } from '../../store/slices/uiSlice';
 import { oidcUserManager, signOut } from '../../services/auth/oidc';
+import { clearRecentPatientCache } from '../../utils/recentPatients';
 
 export const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 export const WARNING_BEFORE_MS = 60 * 1000;
@@ -59,6 +60,7 @@ const SessionTimeoutManager: React.FC = () => {
     signingOutRef.current = true;
     setSecondsLeft(null);
     window.localStorage.removeItem(LAST_ACTIVITY_KEY);
+    clearRecentPatientCache();
     dispatch(logout());
     dispatch(clearRole());
     void signOut().catch(async (error) => {

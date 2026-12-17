@@ -45,6 +45,7 @@ import { RootState } from '../store';
 import { PatientRecordsConfig } from '../components/patient-records/PatientRecordsConfig';
 import { getAuthenticatedHeaders } from '../services/auth/oidc';
 import { AgentEndpointConfig } from '../types/agent';
+import { resolveTenantId } from '../utils/tenantContext';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -200,45 +201,6 @@ const PatientRecordsPage: React.FC<{
       if (prev > 30) return 30;
       return 30;
     });
-  };
-
-  const resolveTenantId = (): string | null => {
-    const direct =
-      sessionStorage.getItem('tenantId') ||
-      sessionStorage.getItem('tenant_id') ||
-      localStorage.getItem('tenantId') ||
-      localStorage.getItem('tenant_id');
-
-    if (direct) return direct;
-
-    for (const key of Object.keys(sessionStorage)) {
-      const raw = sessionStorage.getItem(key);
-      if (!raw) continue;
-      try {
-        const parsed = JSON.parse(raw) as {
-          tenantId?: string;
-          tenant_id?: string;
-          tenant?: string;
-          tokenResponse?: {
-            tenantId?: string;
-            tenant_id?: string;
-            tenant?: string;
-          };
-        };
-        const tenant =
-          parsed.tenantId ||
-          parsed.tenant_id ||
-          parsed.tenant ||
-          parsed.tokenResponse?.tenantId ||
-          parsed.tokenResponse?.tenant_id ||
-          parsed.tokenResponse?.tenant;
-        if (tenant) return tenant;
-      } catch {
-        // Ignore non-JSON values in session storage.
-      }
-    }
-
-    return null;
   };
 
   const buildMissionRequestConfig = async (): Promise<MissionRequestConfig> => {
@@ -407,7 +369,6 @@ const PatientRecordsPage: React.FC<{
     enabled: config.canConsult,
     patientId,
     patient,
-    patientName,
     openConversation: openAgentConversationModal,
   });
 
