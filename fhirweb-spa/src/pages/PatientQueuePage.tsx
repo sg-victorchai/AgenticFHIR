@@ -9,7 +9,7 @@ import {
 } from '../services/fhir/client';
 import { RootState } from '../store';
 import { getOperationOutcomeMessage } from '../utils/fhirError';
-import AiConsultPatientPicker from '../components/clinician/AiConsultPatientPicker';
+import AiConsultPatientPicker from '../components/clinical/AiConsultPatientPicker';
 import {
   applyCallPatient,
   applyCollectPayment,

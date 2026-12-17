@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
@@ -41,6 +41,13 @@ export const AiConsultPatientPicker: React.FC<{
     null,
   );
   const [isLoadingRecentPatients, setIsLoadingRecentPatients] = useState(false);
+  const [mobileTop, setMobileTop] = useState<number | null>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const dragStartRef = useRef<{
+    pointerId: number;
+    pointerY: number;
+    top: number;
+  } | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedTerm(term.trim()), 350);
@@ -55,6 +62,47 @@ export const AiConsultPatientPicker: React.FC<{
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  useEffect(() => {
+    if (isOpen) setMobileTop(null);
+  }, [isOpen]);
+
+  const handleDragStart = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      window.innerWidth >= 640 ||
+      event.button > 0 ||
+      (event.target as HTMLElement).closest('button')
+    ) {
+      return;
+    }
+
+    const top = pickerRef.current?.getBoundingClientRect().top;
+    dragStartRef.current = {
+      pointerId: event.pointerId,
+      pointerY: event.clientY,
+      top: top ?? window.innerHeight / 3,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const handleDragMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const dragStart = dragStartRef.current;
+    if (!dragStart || dragStart.pointerId !== event.pointerId) return;
+
+    const maxTop = Math.max(8, window.innerHeight - 160);
+    setMobileTop(
+      Math.max(
+        8,
+        Math.min(maxTop, dragStart.top + event.clientY - dragStart.pointerY),
+      ),
+    );
+  };
+
+  const handleDragEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartRef.current?.pointerId !== event.pointerId) return;
+    dragStartRef.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  };
 
   // Digits suggest an MRN/identifier; otherwise search by name.
   const searchParams: Record<string, string> = /\d/.test(debouncedTerm)
@@ -139,37 +187,57 @@ export const AiConsultPatientPicker: React.FC<{
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/45 sm:items-start sm:p-4 sm:pt-[12vh]"
+      className="fixed inset-0 z-[70] flex items-start justify-center bg-black/45 sm:p-4 sm:pt-[12vh]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ai-consult-picker-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-xl bg-white shadow-xl sm:rounded-xl"
+        ref={pickerRef}
+        data-testid="ai-consult-picker-panel"
+        className="absolute left-0 right-0 top-[33.333dvh] flex max-h-[calc(66.667dvh-0.75rem)] w-full max-w-lg flex-col overflow-hidden rounded-t-xl bg-white shadow-xl sm:static sm:max-h-[85dvh] sm:rounded-xl"
+        style={
+          mobileTop === null
+            ? undefined
+            : {
+                top: mobileTop,
+                maxHeight: `calc(100dvh - ${mobileTop}px - 0.75rem)`,
+              }
+        }
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
-          <div>
-            <h2
-              id="ai-consult-picker-title"
-              className="text-base font-semibold text-gray-900"
+        <div
+          data-testid="ai-consult-drag-handle"
+          className="touch-none cursor-grab border-b border-gray-200 px-5 pb-4 pt-2 active:cursor-grabbing sm:cursor-default sm:pt-4"
+          onPointerDown={handleDragStart}
+          onPointerMove={handleDragMove}
+          onPointerUp={handleDragEnd}
+          onPointerCancel={handleDragEnd}
+        >
+          <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-gray-300 sm:hidden" />
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2
+                id="ai-consult-picker-title"
+                className="text-base font-semibold text-gray-900"
+              >
+                Start AI Consult
+              </h2>
+              <p className="mt-1 text-xs text-gray-500">
+                Choose a patient. Their records open with the AI Consult panel
+                ready.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-2xl text-gray-500 hover:bg-gray-100"
+              aria-label="Close"
             >
-              Start AI Consult
-            </h2>
-            <p className="mt-1 text-xs text-gray-500">
-              Choose a patient. Their records open with the AI Consult panel
-              ready.
-            </p>
+              ×
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-2xl text-gray-500 hover:bg-gray-100"
-            aria-label="Close"
-          >
-            ×
-          </button>
         </div>
 
         <div className="border-b border-gray-100 px-5 py-3">
@@ -183,7 +251,7 @@ export const AiConsultPatientPicker: React.FC<{
           />
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2 py-2">
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {debouncedTerm.length >= 2 ? (
             isFetching ? (
               <p className="px-3 py-4 text-sm text-gray-500">Searching…</p>

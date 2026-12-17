@@ -151,6 +151,75 @@ const PatientRecordsPage: React.FC<{
   // Default 50vh
 
   const [uploadPanelHeight, setUploadPanelHeight] = useState(50); // Default 50vh
+  const uploadPanelDragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+    bodyOverflow: string;
+    bodyOverscrollBehavior: string;
+  } | null>(null);
+
+  const restorePageScrollAfterUploadDrag = () => {
+    const drag = uploadPanelDragRef.current;
+    if (!drag) return;
+    document.body.style.overflow = drag.bodyOverflow;
+    document.body.style.overscrollBehavior = drag.bodyOverscrollBehavior;
+    uploadPanelDragRef.current = null;
+  };
+
+  useEffect(() => restorePageScrollAfterUploadDrag, []);
+
+  const handleUploadPanelDragStart = (
+    event: React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    if (window.matchMedia('(min-width: 768px)').matches || event.button > 0) {
+      return;
+    }
+
+    event.preventDefault();
+    uploadPanelDragRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startHeight: uploadPanelHeight,
+      bodyOverflow: document.body.style.overflow,
+      bodyOverscrollBehavior: document.body.style.overscrollBehavior,
+    };
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const handleUploadPanelDragMove = (
+    event: React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    const drag = uploadPanelDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const heightChange =
+      ((drag.startY - event.clientY) / window.innerHeight) * 100;
+    setUploadPanelHeight(
+      Math.max(30, Math.min(80, drag.startHeight + heightChange)),
+    );
+  };
+
+  const handleUploadPanelDragEnd = (
+    event: React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    if (uploadPanelDragRef.current?.pointerId !== event.pointerId) return;
+    restorePageScrollAfterUploadDrag();
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  };
+
+  const handleUploadPanelDragKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+  ) => {
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setUploadPanelHeight((height) => Math.min(80, height + 5));
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setUploadPanelHeight((height) => Math.max(30, height - 5));
+    }
+  };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     setIsResizing(true);
@@ -184,24 +253,6 @@ const PatientRecordsPage: React.FC<{
       };
     }
   }, [isResizing]);
-
-  // ── Agent panel mobile resize handlers ──
-
-  const handleExpandUploadPanel = () => {
-    setUploadPanelHeight((prev) => {
-      if (prev <= 30) return 50;
-      if (prev < 80) return 80;
-      return 80;
-    });
-  };
-
-  const handleCollapseUploadPanel = () => {
-    setUploadPanelHeight((prev) => {
-      if (prev >= 80) return 50;
-      if (prev > 30) return 30;
-      return 30;
-    });
-  };
 
   const buildMissionRequestConfig = async (): Promise<MissionRequestConfig> => {
     let accessToken: string | undefined;
@@ -1312,64 +1363,23 @@ const PatientRecordsPage: React.FC<{
             }}
           >
             {/* Mobile drag handle */}
-            <div className="md:hidden flex justify-center py-2 sticky top-0 bg-emerald-50 border-b border-emerald-200">
-              <div className="w-12 h-1 bg-emerald-300 rounded-full" />
-            </div>
-
-            <div className="sticky top-0 md:top-0 bg-emerald-50 border-b border-emerald-200 p-4 z-10 flex items-start justify-between gap-2">
-              <div className="flex-1">
-                <h2 className="text-sm font-semibold text-emerald-900">
-                  Upload Scanned Medical Report
-                </h2>
-                <p className="text-xs text-emerald-800 mt-1">
-                  Select a scanned file (PDF/image) to extract clinical data
-                </p>
-              </div>
-              <div className="md:hidden flex items-center gap-2 shrink-0">
-                <button
-                  onClick={handleExpandUploadPanel}
-                  className="text-emerald-600 hover:text-emerald-800 hover:bg-emerald-100 rounded p-1 transition-colors"
-                  title="Expand upload panel"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    strokeWidth={2.5}
-                    stroke="currentColor"
-                    className="w-5 h-5"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M12 19V5m0 0l-7 7m7-7l7 7"
-                    />
-                  </svg>
-                </button>
-                <button
-                  onClick={handleCollapseUploadPanel}
-                  className="text-emerald-600 hover:text-emerald-800 hover:bg-emerald-100 rounded p-1 transition-colors"
-                  title="Collapse upload panel"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    strokeWidth={2.5}
-                    stroke="currentColor"
-                    className="w-5 h-5"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M12 5v14m0 0l-7-7m7 7l7-7"
-                    />
-                  </svg>
-                </button>
-              </div>
+            <div className="md:hidden relative flex justify-center py-2 sticky top-0 bg-emerald-50 border-b border-emerald-200">
+              <button
+                type="button"
+                aria-label="Resize upload panel"
+                title="Drag to resize upload panel"
+                className="flex h-5 w-14 touch-none items-center justify-center rounded-full cursor-row-resize"
+                onPointerDown={handleUploadPanelDragStart}
+                onPointerMove={handleUploadPanelDragMove}
+                onPointerUp={handleUploadPanelDragEnd}
+                onPointerCancel={handleUploadPanelDragEnd}
+                onKeyDown={handleUploadPanelDragKeyDown}
+              >
+                <span className="w-12 h-1 bg-emerald-300 rounded-full" />
+              </button>
               <button
                 onClick={() => setShowClinicianUpload(false)}
-                className="shrink-0 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-100 rounded p-1 transition-colors"
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-100 rounded p-1 transition-colors"
                 title="Close upload panel"
               >
                 <svg
@@ -1387,6 +1397,17 @@ const PatientRecordsPage: React.FC<{
                   />
                 </svg>
               </button>
+            </div>
+
+            <div className="sticky top-0 md:top-0 bg-emerald-50 border-b border-emerald-200 p-4 z-10 flex items-start justify-between gap-2">
+              <div className="flex-1">
+                <h2 className="text-sm font-semibold text-emerald-900">
+                  Upload Scanned Medical Report
+                </h2>
+                <p className="text-xs text-emerald-800 mt-1">
+                  Select a scanned file (PDF/image) to extract clinical data
+                </p>
+              </div>
             </div>
 
             <HarmonizerWorkflow
@@ -1418,16 +1439,7 @@ const PatientRecordsPage: React.FC<{
             agentConfig={patientAgentConfig}
             width={uploadPanelWidth}
             height={agentPanelHeight}
-            onExpand={() =>
-              setAgentPanelHeight((previous) =>
-                previous <= 30 ? 50 : previous < 80 ? 80 : 80,
-              )
-            }
-            onCollapse={() =>
-              setAgentPanelHeight((previous) =>
-                previous >= 80 ? 50 : previous > 30 ? 30 : 30,
-              )
-            }
+            onResize={setAgentPanelHeight}
             onClose={() => setShowAgentModal(false)}
           />
         )}

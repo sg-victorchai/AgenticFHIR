@@ -5,7 +5,7 @@ import { ready } from 'fhirclient/browser';
 import { setRole } from '../store/slices/uiSlice';
 import { useFHIR } from '../contexts/FHIRContext';
 import { RootState } from '../store';
-import AiConsultPatientPicker from '../components/clinician/AiConsultPatientPicker';
+import AiConsultPatientPicker from '../components/clinical/AiConsultPatientPicker';
 
 const SMART_PATIENT_ID_KEY = 'smartPatientId';
 

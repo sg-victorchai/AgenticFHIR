@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AiConsultPatientPicker from './AiConsultPatientPicker';
@@ -34,6 +34,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe('AiConsultPatientPicker recent patients', () => {
@@ -65,5 +66,42 @@ describe('AiConsultPatientPicker recent patients', () => {
     );
     expect(storedIds).toBe('["patient-1"]');
     expect(storedIds).not.toContain('external-id');
+  });
+
+  it('starts one-third down the mobile viewport and follows vertical drags', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 900);
+
+    const { getByTestId } = render(
+      <MemoryRouter>
+        <AiConsultPatientPicker isOpen onClose={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    const panel = getByTestId('ai-consult-picker-panel');
+    const handle = getByTestId('ai-consult-drag-handle');
+    expect(panel.className).toContain('top-[33.333dvh]');
+    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 300, 390, 400),
+    );
+
+    const dispatchPointerEvent = (
+      type: string,
+      pointerId: number,
+      clientY: number,
+    ) => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperties(event, {
+        pointerId: { value: pointerId },
+        clientY: { value: clientY },
+        button: { value: 0 },
+      });
+      fireEvent(handle, event);
+    };
+
+    dispatchPointerEvent('pointerdown', 7, 400);
+    dispatchPointerEvent('pointermove', 7, 300);
+
+    expect(panel).toHaveStyle({ top: '200px' });
   });
 });
