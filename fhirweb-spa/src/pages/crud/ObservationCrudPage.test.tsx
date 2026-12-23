@@ -33,6 +33,12 @@ const patient = {
   name: [{ text: 'Ada L. (preferred)', given: ['Ada'], family: 'Lovelace' }],
 };
 
+// Shape of an RTK Query mutation trigger result on success.
+const succeeded = () =>
+  Object.assign(Promise.resolve({ data: {} }), {
+    unwrap: () => Promise.resolve({}),
+  });
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.useParams.mockReturnValue({ id: 'patient-123' });
@@ -42,9 +48,9 @@ beforeEach(() => {
     data: undefined,
     isLoading: false,
   });
-  mocks.createResource.mockResolvedValue({});
-  mocks.updateResource.mockResolvedValue({});
-  mocks.deleteResource.mockResolvedValue({});
+  mocks.createResource.mockImplementation(succeeded);
+  mocks.updateResource.mockImplementation(succeeded);
+  mocks.deleteResource.mockImplementation(succeeded);
   mocks.useCreateResourceMutation.mockReturnValue([
     mocks.createResource,
     { isLoading: false },
@@ -212,12 +218,12 @@ describe('ObservationCrudPage characterization', () => {
       },
       isLoading: false,
     });
-    mocks.deleteResource.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          finishDelete = resolve;
-        }),
-    );
+    mocks.deleteResource.mockImplementation(() => {
+      const pending = new Promise<void>((resolve) => {
+        finishDelete = resolve;
+      });
+      return Object.assign(pending, { unwrap: () => pending });
+    });
 
     render(<ObservationCrudPage />);
 

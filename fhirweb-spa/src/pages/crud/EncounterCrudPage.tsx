@@ -644,12 +644,12 @@ const EncounterCrudPage: React.FC = () => {
           resourceType: 'Encounter',
           id: resourceId,
           resource: cleanedFormData,
-        });
+        }).unwrap();
       } else {
         await createResource({
           resourceType: 'Encounter',
           resource: cleanedFormData,
-        });
+        }).unwrap();
       }
 
       // Only navigate back if operation was successful
@@ -706,7 +706,7 @@ const EncounterCrudPage: React.FC = () => {
       await deleteResource({
         resourceType: 'Encounter',
         id: resourceId,
-      });
+      }).unwrap();
       navigate(`/patient/${patientId}/encounter`);
     } catch (error) {
       setIsDeletePending(false);

@@ -98,6 +98,12 @@ function mount(page: React.ReactElement, crud = false) {
   );
 }
 
+// Shape of an RTK Query mutation trigger result on success.
+const succeeded = (data: unknown) =>
+  Object.assign(Promise.resolve({ data }), {
+    unwrap: () => Promise.resolve(data),
+  });
+
 beforeEach(() => {
   vi.clearAllMocks();
   api.loading = false;
@@ -120,9 +126,9 @@ beforeEach(() => {
     ],
   };
   api.create.mockResolvedValue({ data: { id: 'created-1' } });
-  api.update.mockResolvedValue({ data: api.encounter });
+  api.update.mockImplementation(() => succeeded(api.encounter));
   api.transition.mockResolvedValue({ data: api.encounter });
-  api.remove.mockResolvedValue({ data: {} });
+  api.remove.mockImplementation(() => succeeded({}));
 });
 
 describe('clinical page characterization', () => {

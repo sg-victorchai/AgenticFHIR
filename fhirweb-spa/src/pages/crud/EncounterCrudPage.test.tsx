@@ -37,8 +37,17 @@ vi.mock('../../components/clinical/encounter/useEncounterReferences', () => ({
   }),
 }));
 
+// Shape of an RTK Query mutation trigger result on success.
+const succeeded = () =>
+  Object.assign(Promise.resolve({ data: {} }), {
+    unwrap: () => Promise.resolve({}),
+  });
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.createResource.mockImplementation(succeeded);
+  mocks.updateResource.mockImplementation(succeeded);
+  mocks.deleteResource.mockImplementation(succeeded);
   mocks.useParams.mockReturnValue({ id: 'patient-123' });
   mocks.useOutletContext.mockReturnValue({
     patient: {

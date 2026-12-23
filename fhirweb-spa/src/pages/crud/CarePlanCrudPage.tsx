@@ -108,13 +108,13 @@ const CarePlanCrudPage: React.FC = () => {
           resourceType: 'CarePlan',
           id: resourceId,
           resource: formData as CarePlan,
-        });
+        }).unwrap();
       } else {
         // Create new resource
         await createResource({
           resourceType: 'CarePlan',
           resource: formData as CarePlan,
-        });
+        }).unwrap();
       }
       // Navigate back to list view after successful operation
       navigate(`/patient/${patientId}/careplan`);
@@ -136,7 +136,7 @@ const CarePlanCrudPage: React.FC = () => {
       await deleteResource({
         resourceType: 'CarePlan',
         id: resourceId,
-      });
+      }).unwrap();
       navigate(`/patient/${patientId}/careplan`);
     } catch (error) {
       setIsDeletePending(false);

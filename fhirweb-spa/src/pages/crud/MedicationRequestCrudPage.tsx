@@ -231,13 +231,13 @@ const MedicationRequestCrudPage: React.FC = () => {
           resourceType: 'MedicationRequest',
           id: resourceId,
           resource: formData as MedicationRequest,
-        });
+        }).unwrap();
       } else {
         // Create new resource
         await createResource({
           resourceType: 'MedicationRequest',
           resource: formData as MedicationRequest,
-        });
+        }).unwrap();
       }
       // Navigate back to list view after successful operation
       navigate(`/patient/${patientId}/medication`);
@@ -259,7 +259,7 @@ const MedicationRequestCrudPage: React.FC = () => {
       await deleteResource({
         resourceType: 'MedicationRequest',
         id: resourceId,
-      });
+      }).unwrap();
       navigate(`/patient/${patientId}/medication`);
     } catch (error) {
       setIsDeletePending(false);

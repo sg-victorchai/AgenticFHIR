@@ -314,13 +314,13 @@ const ObservationCrudPage: React.FC = () => {
           resourceType: 'Observation',
           id: resourceId,
           resource: cleanedFormData as Observation,
-        });
+        }).unwrap();
       } else {
         // Create new resource
         await createResource({
           resourceType: 'Observation',
           resource: cleanedFormData as Observation,
-        });
+        }).unwrap();
       }
       // Navigate back to list view after successful operation
       navigate(`/patient/${patientId}/observation`);
@@ -342,7 +342,7 @@ const ObservationCrudPage: React.FC = () => {
       await deleteResource({
         resourceType: 'Observation',
         id: resourceId,
-      });
+      }).unwrap();
       navigate(`/patient/${patientId}/observation`);
     } catch (error) {
       setIsDeletePending(false);
