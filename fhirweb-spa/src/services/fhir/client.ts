@@ -25,23 +25,15 @@ const getProxyUrl = (url: string): string => {
 
 // Use proxy URL in development mode
 FHIR_BASE_URL = getProxyUrl(FHIR_BASE_URL);
-console.log(
-  'FHIR Base URL:',
-  import.meta.env.VITE_FHIR_BASE_URL,
-  '→',
-  FHIR_BASE_URL,
-);
 
 // Create FHIR client
 export const createFHIRClient = async (): Promise<any> => {
   // Check if running in SMART context
   if (isSMARTContext()) {
     // Use SMART authenticated client
-    console.log('SmartOnFHIR: Creating SMART authenticated FHIR client');
     return await createAuthenticatedFHIRClient();
   }
 
-  console.log('Creating non-SMART FHIR client');
   const headers: Record<string, string> = {};
   if (API_KEY) {
     headers['x-api-key'] = API_KEY;

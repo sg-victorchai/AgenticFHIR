@@ -24,12 +24,6 @@ const getApiProxyUrl = (url: string): string => {
 
 // Use proxy URL in development mode
 AGENT_API_BASE_URL = getApiProxyUrl(AGENT_API_BASE_URL);
-console.log(
-  'Agent API Base URL:',
-  import.meta.env.VITE_AGENT_API_BASE_URL,
-  '→',
-  AGENT_API_BASE_URL,
-);
 
 const API_KEY = import.meta.env.VITE_API_KEY;
 if (!API_KEY && import.meta.env.DEV) {

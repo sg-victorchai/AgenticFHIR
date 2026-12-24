@@ -31,7 +31,6 @@ export const FHIRProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       setIsLoading(true);
       const fhirClient = await createFHIRClient();
-      console.log('FHIR Client initialized with baseUrl:', fhirClient.baseUrl);
       setClient(fhirClient);
     } catch (err) {
       setError(err as Error);

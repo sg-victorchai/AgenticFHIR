@@ -26,12 +26,6 @@ export function Pagination<T extends Resource>({
 
   if (!bundle) return null;
 
-  // Debug: log bundle structure to help troubleshoot pagination
-  console.log('Pagination bundle:', {
-    total: bundle.total,
-    entryCount: bundle.entry?.length,
-    links: bundle.link?.map((l) => ({ relation: l.relation, url: l.url })),
-  });
 
   const total = bundle.total;
   const entryCount = bundle.entry?.length || 0;

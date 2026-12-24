@@ -1,4 +1,5 @@
 import { getAuthenticatedHeaders } from './auth/oidc';
+import { readServerSentEvents } from '../utils/readServerSentEvents';
 import { listDataAssets } from './fhir/dataAssetsService';
 
 const API_BASE = (import.meta.env.VITE_AGENT_API_BASE_URL || '').replace(
@@ -511,44 +512,13 @@ export const agentBuilderService = {
     if (!response.body)
       throw new Error('Streaming is not supported by this browser.');
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let eventName = 'message';
-    let dataLines: string[] = [];
-    let completed = false;
-    const dispatchEvent = () => {
-      const data = dataLines.join('\n');
-      if (eventName === 'token' || eventName === 'message') onToken(data);
-      if (eventName === 'step')
-        onStep?.((data.trim() || null) as AuthoringStep);
-      if (eventName === 'error')
+    await readServerSentEvents(response.body, ({ type, data }) => {
+      if (type === 'token' || type === 'message') onToken(data);
+      if (type === 'step') onStep?.((data.trim() || null) as AuthoringStep);
+      if (type === 'error')
         throw new Error(data || 'Authoring session failed.');
-      if (eventName === 'done') completed = true;
-      eventName = 'message';
-      dataLines = [];
-    };
-
-    while (!completed) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        if (!line) {
-          dispatchEvent();
-          if (completed) break;
-        } else if (line.startsWith('event:')) {
-          eventName = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          dataLines.push(line.slice(5).replace(/^ /, ''));
-        }
-      }
-    }
-    if (buffer.startsWith('data:'))
-      dataLines.push(buffer.slice(5).replace(/^ /, ''));
-    if (!completed && dataLines.length) dispatchEvent();
+      return type === 'done';
+    });
   },
   listSkills: () => request<any[]>('/api/agentbuilder/skills'),
   listFormatters: () =>

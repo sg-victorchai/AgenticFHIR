@@ -1,4 +1,5 @@
 import { getAuthenticatedHeaders } from './auth/oidc';
+import { readServerSentEvents } from '../utils/readServerSentEvents';
 
 export interface ConfiguredAsset {
   resourceType: string;
@@ -919,32 +920,7 @@ const readSseResponse = async (
     const body = await response.text().catch(() => '');
     throw new Error(body || `Onboarding stream failed (${response.status}).`);
   }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let eventName = 'message';
-  let dataLines: string[] = [];
-  const dispatch = () => {
-    onEvent({ type: eventName, data: dataLines.join('\n') });
-    eventName = 'message';
-    dataLines = [];
-  };
-  while (!signal?.aborted) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line) dispatch();
-      else if (line.startsWith('event:')) eventName = line.slice(6).trim();
-      else if (line.startsWith('data:'))
-        dataLines.push(line.slice(5).replace(/^ /, ''));
-    }
-  }
-  if (buffer.startsWith('data:'))
-    dataLines.push(buffer.slice(5).replace(/^ /, ''));
-  if (dataLines.length) dispatch();
+  await readServerSentEvents(response.body, onEvent, { signal });
 };
 
 export const sendOnboardingMessage = async (

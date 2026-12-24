@@ -13,25 +13,17 @@ const HomePage: React.FC = () => {
       // Check if this is an OAuth callback (has state parameter)
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.has('state')) {
-        console.log('SmartOnFHIR - Detected OAuth callback');
         setIsRedirecting(true);
 
         try {
           // Complete the OAuth flow and get the SMART client
-          console.log('SmartOnFHIR - Calling FHIR.oauth2.ready()');
           const smartClient = await ready();
-          console.log(
-            'SmartOnFHIR - OAuth ready, server:',
-            smartClient.state.serverUrl,
-          );
 
           // Now reinitialize the FHIR client with SMART credentials
-          console.log('SmartOnFHIR - Reinitializing FHIR client');
           await reinitializeClient();
 
           // Get patient context and navigate
           const patientId = smartClient.patient.id;
-          console.log('SmartOnFHIR - Redirecting to patient:', patientId);
           navigate(`/patient/${patientId}`);
         } catch (error) {
           console.error('Error handling OAuth callback:', error);

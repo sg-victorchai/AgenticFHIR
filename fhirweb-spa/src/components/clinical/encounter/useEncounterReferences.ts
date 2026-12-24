@@ -128,7 +128,6 @@ export function useEncounterReferences(patientId: string | undefined, participan
       // Remove the ID we just processed
       setMissingPractitionerIds((prev) => prev.slice(1));
 
-      console.log(`Added missing practitioner: ${display}`);
     }
   }, [practitionerData, missingPractitionerIds]);
 
@@ -159,7 +158,6 @@ export function useEncounterReferences(patientId: string | undefined, participan
 
         if (missingRefs.length === 0) return;
 
-        console.log('Missing practitioners found:', missingRefs);
 
         // Set the IDs to be fetched one by one
         setMissingPractitionerIds((prev) => {
@@ -168,31 +166,6 @@ export function useEncounterReferences(patientId: string | undefined, participan
           return [...prev, ...newIds];
         });
       }
-    }
-  }, [formData.participant, practitionerOptions]);
-
-  // Add debug logging to track actor references
-  useEffect(() => {
-    if (formData.participant && formData.participant.length > 0) {
-      console.log(
-        'Current participant actors:',
-        formData.participant.map((p) => p.actor?.reference),
-      );
-      console.log(
-        'Available practitioner options:',
-        practitionerOptions.map((p) => p.reference),
-      );
-
-      // Check if all options are loaded
-      const allReferencesFound = formData.participant.every(
-        (p) =>
-          !p.actor?.reference ||
-          practitionerOptions.some(
-            (option) => option.reference === p.actor?.reference,
-          ),
-      );
-
-      console.log('All references found:', allReferencesFound);
     }
   }, [formData.participant, practitionerOptions]);
 

@@ -611,14 +611,6 @@ const EncounterCrudPage: React.FC = () => {
         );
       }
 
-      // Log the structure for debugging
-      console.log(
-        'Cleaned form data participant structure:',
-        cleanedFormData.participant?.[0]?.type
-          ? JSON.stringify(cleanedFormData.participant[0].type, null, 2)
-          : 'No participants',
-      );
-
       // Remove empty arrays and objects
       Object.keys(cleanedFormData).forEach((key) => {
         if (
@@ -662,20 +654,13 @@ const EncounterCrudPage: React.FC = () => {
         getOperationOutcomeMessage(error) ||
         'Failed to save encounter. Please try again.';
       let statusCode = '';
-      let operationOutcome = null;
 
       // Extract HTTP status code if available
       if (error.status) {
         statusCode = `HTTP ${error.status}`;
       }
 
-      // Check for OperationOutcome resource in the error response
-      if (
-        error.data?.resourceType === 'OperationOutcome' &&
-        error.data?.issue
-      ) {
-        operationOutcome = error.data;
-      } else if (error.data?.message) {
+      if (error.data?.message) {
         errorMsg = error.data.message;
       } else if (error.message) {
         errorMsg = error.message;
@@ -686,11 +671,6 @@ const EncounterCrudPage: React.FC = () => {
 
       // Update state with error details
       setErrorMessage(detailedError);
-
-      // Store the OperationOutcome object for display
-      if (operationOutcome) {
-        console.log('Operation Outcome:', operationOutcome);
-      }
 
       // Show alert for backward compatibility
       alert(detailedError);

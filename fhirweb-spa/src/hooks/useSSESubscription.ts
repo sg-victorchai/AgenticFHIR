@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getAuthenticatedHeaders } from '../services/auth/oidc';
+import { readServerSentEvents } from '../utils/readServerSentEvents';
 
 // SSE server configuration (no FHIR context path)
 let SSE_BASE_URL = import.meta.env.VITE_SSE_BASE_URL || 'http://localhost:8080';
@@ -61,7 +62,6 @@ export const useSSESubscription = (options: SSESubscriptionOptions = {}) => {
   const handleEvent = (eventData: string) => {
     try {
       const data: FHIREventNotification = JSON.parse(eventData);
-      console.log('Received FHIR event:', data);
       setEvents((prev) => [data, ...prev].slice(0, 100));
       onEvent?.(data);
     } catch (err) {
@@ -125,30 +125,18 @@ export const useSSESubscription = (options: SSESubscriptionOptions = {}) => {
         throw new Error(`SSE connection failed (${response.status})`);
       }
 
-      console.log('SSE connection opened:', url.toString());
       setIsConnected(true);
       setError(null);
       reconnectAttemptRef.current = 0;
       onOpen?.();
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      while (!abortController.signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split(/\r?\n\r?\n/);
-        buffer = events.pop() || '';
-        events.forEach((eventBlock) => {
-          const data = eventBlock
-            .split(/\r?\n/)
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.slice(5).trim())
-            .join('\n');
+      await readServerSentEvents(
+        response.body,
+        ({ data }) => {
           if (data) handleEvent(data);
-        });
-      }
+        },
+        { signal: abortController.signal, flushAtEnd: false },
+      );
       // Server or an intermediate proxy closed the stream — reconnect so
       // events published after the drop are not missed.
       if (!abortController.signal.aborted) {
@@ -166,7 +154,6 @@ export const useSSESubscription = (options: SSESubscriptionOptions = {}) => {
   };
 
   const disconnect = () => {
-    console.log('Closing SSE connection');
     shouldStayConnectedRef.current = false;
     closeCurrentConnection();
     setIsConnected(false);
