@@ -21,6 +21,7 @@ import { useSttConfig } from '../../hooks/useSttConfig';
 import type { AgentEndpointConfig } from '../../types/agent';
 import { AgentConversationModal } from './AgentConversationModal';
 import { getAuthenticatedHeaders } from '../../services/auth/oidc';
+import RecordsConversationPanel from '../patient-records/RecordsConversationPanel';
 
 vi.mock('../../hooks/useSttConfig', () => ({ useSttConfig: vi.fn() }));
 vi.mock('../../hooks/useRealtimeSpeechToText', () => ({
@@ -124,6 +125,47 @@ afterEach(() => {
 });
 
 describe('AgentConversationModal STT integration', () => {
+  it('renders the composer and voice controls inside the records panel', () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    config = { ...config, provider: 'realtime-api' };
+    const scrollIntoView = vi.mocked(HTMLElement.prototype.scrollIntoView);
+    scrollIntoView.mockClear();
+
+    render(
+      <RecordsConversationPanel
+        {...props}
+        title="Clinical AI Assistant"
+        description="Ask about this patient"
+        width={40}
+        height={50}
+        onResize={vi.fn()}
+      />,
+    );
+
+    const recordsPanel = screen.getByTestId('records-conversation-panel');
+    expect(recordsPanel.style.getPropertyValue('--agent-panel-height')).toBe(
+      '50vh',
+    );
+    expect(recordsPanel).toHaveClass('h-[var(--agent-panel-height)]');
+    expect(recordsPanel).toHaveClass('md:h-auto');
+    expect(
+      screen.getByRole('button', { name: 'Resize AI assistant panel' })
+        .parentElement,
+    ).toBe(screen.getByTitle('Close AI panel').parentElement);
+    expect(screen.getByTestId('agent-conversation-panel-layout')).toHaveClass(
+      'overflow-y-auto',
+    );
+    const transcript = screen.getByTestId('agent-conversation-transcript');
+    const composer = screen.getByRole('textbox').closest('div.border-t');
+    expect(composer?.previousElementSibling).toBe(transcript);
+    expect(screen.getByRole('textbox')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Start voice input' }),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeVisible();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
   it('sends the selected patient ID for clinician missions', async () => {
     vi.mocked(getAuthenticatedHeaders).mockResolvedValue({
       Authorization: 'Bearer test',

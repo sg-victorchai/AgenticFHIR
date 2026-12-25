@@ -20,10 +20,8 @@ vi.mock('react-redux', () => ({
   useSelector: (select: any) =>
     select({ auth: { user: { id: 'clinician-1' } } }),
 }));
-vi.mock('fhirclient', () => ({
-  default: {
-    oauth2: { ready: vi.fn().mockRejectedValue(new Error('No SMART session')) },
-  },
+vi.mock('fhirclient/browser', () => ({
+  ready: vi.fn().mockRejectedValue(new Error('No SMART session')),
 }));
 vi.mock('../services/auth/oidc', () => ({
   getAuthenticatedHeaders: async (headers: Record<string, string>) => ({
@@ -155,6 +153,53 @@ describe('actual patient records workspace', () => {
     },
   );
 
+  it('resizes the mobile upload panel by dragging without scrolling the page', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    vi.stubGlobal('innerHeight', 1000);
+    mount(true);
+    await screen.findByRole('heading', { name: 'Patient Records' });
+    fireEvent.click(
+      screen.getAllByRole('button', { name: /Upload & Review/ })[0],
+    );
+
+    const handle = await screen.findByRole('button', {
+      name: 'Resize upload panel',
+    });
+    const close = screen.getByTitle('Close upload panel');
+    const panel = handle.closest('.fixed') as HTMLDivElement;
+    expect(handle.parentElement).toBe(close.parentElement);
+    expect(screen.queryByTitle('Expand upload panel')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTitle('Collapse upload panel'),
+    ).not.toBeInTheDocument();
+    expect(panel.style.height).toBe('50vh');
+
+    const originalOverflow = document.body.style.overflow;
+    const originalOverscroll = document.body.style.overscrollBehavior;
+    const dispatchPointerEvent = (
+      type: string,
+      pointerId: number,
+      clientY: number,
+    ) => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperties(event, {
+        pointerId: { value: pointerId },
+        clientY: { value: clientY },
+        button: { value: 0 },
+      });
+      fireEvent(handle, event);
+    };
+
+    dispatchPointerEvent('pointerdown', 9, 400);
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.body.style.overscrollBehavior).toBe('none');
+    dispatchPointerEvent('pointermove', 9, 200);
+    expect(panel.style.height).toBe('70vh');
+    dispatchPointerEvent('pointerup', 9, 200);
+    expect(document.body.style.overflow).toBe(originalOverflow);
+    expect(document.body.style.overscrollBehavior).toBe(originalOverscroll);
+  });
+
   it.each([true, false])(
     'passes persona and patient context to conversation (clinician=%s)',
     async (clinician) => {
@@ -193,25 +238,56 @@ describe('actual patient records workspace', () => {
     expect(screen.getByTestId('location')).not.toHaveTextContent('consult=1');
   });
 
-  it('preserves mobile conversation sizing and close behavior', async () => {
+  it('resizes the mobile conversation panel by dragging without scrolling the page', async () => {
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    vi.stubGlobal('innerHeight', 1000);
     mount(false);
     await screen.findByRole('heading', { name: 'Patient Records' });
     fireEvent.click(screen.getByRole('button', { name: /Ask AI/ }));
     const conversation = await screen.findByText('Conversation boundary');
-    const panel = conversation.parentElement!.parentElement!;
-    expect(panel).toHaveStyle({ height: '50vh' });
-    fireEvent.click(screen.getByTitle('Expand panel'));
-    expect(panel).toHaveStyle({ height: '80vh' });
-    fireEvent.click(screen.getByTitle('Collapse panel'));
-    expect(panel).toHaveStyle({ height: '50vh' });
-    fireEvent.click(screen.getByTitle('Expand panel'));
+    const panel = conversation.parentElement!;
+    expect(panel.style.getPropertyValue('--agent-panel-height')).toBe('50vh');
+    expect(panel).toHaveClass('h-[var(--agent-panel-height)]');
+
+    const dragger = screen.getByRole('button', {
+      name: 'Resize AI assistant panel',
+    });
+    expect(screen.queryByTitle('Expand panel')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Collapse panel')).not.toBeInTheDocument();
+    const originalOverflow = document.body.style.overflow;
+    const originalOverscroll = document.body.style.overscrollBehavior;
+    const dispatchPointerEvent = (
+      type: string,
+      pointerId: number,
+      clientY: number,
+    ) => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperties(event, {
+        pointerId: { value: pointerId },
+        clientY: { value: clientY },
+        button: { value: 0 },
+      });
+      fireEvent(dragger, event);
+    };
+
+    dispatchPointerEvent('pointerdown', 5, 400);
+    expect(document.body.style.overflow).toBe('hidden');
+    dispatchPointerEvent('pointermove', 5, 100);
+    expect(panel.style.getPropertyValue('--agent-panel-height')).toBe('80vh');
+    dispatchPointerEvent('pointermove', 5, 300);
+    expect(panel.style.getPropertyValue('--agent-panel-height')).toBe('60vh');
+    dispatchPointerEvent('pointerup', 5, 300);
+    expect(document.body.style.overflow).toBe(originalOverflow);
+    expect(document.body.style.overscrollBehavior).toBe(originalOverscroll);
+
+    fireEvent.keyDown(dragger, { key: 'ArrowUp' });
+    expect(panel.style.getPropertyValue('--agent-panel-height')).toBe('65vh');
     fireEvent.click(screen.getByTitle('Close AI panel'));
     expect(screen.queryByText('Conversation boundary')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Ask AI/ }));
     const reopened = await screen.findByText('Conversation boundary');
-    expect(reopened.parentElement!.parentElement!).toHaveStyle({
-      height: '80vh',
+    expect(reopened.parentElement!).toHaveStyle({
+      '--agent-panel-height': '65vh',
     });
   });
 

@@ -6,13 +6,14 @@ import ChangeSetSandboxTests from './ChangeSetSandboxTests';
 const mounts = vi.hoisted(() => ({ browser: vi.fn(), results: vi.fn() }));
 vi.mock('../common/SandboxDataBrowser', async () => {
   const { useEffect } = await import('react');
+  const SandboxDataBrowserMock = ({ changeSetId }: { changeSetId: string }) => {
+    useEffect(() => {
+      mounts.browser(changeSetId);
+    }, []);
+    return <p>Data {changeSetId}</p>;
+  };
   return {
-    default: ({ changeSetId }: { changeSetId: string }) => {
-      useEffect(() => {
-        mounts.browser(changeSetId);
-      }, []);
-      return <p>Data {changeSetId}</p>;
-    },
+    default: SandboxDataBrowserMock,
   };
 });
 vi.mock('../common/SandboxRequestConsole', () => ({
@@ -32,19 +33,20 @@ vi.mock('../common/SandboxTestCaseManager', () => ({
 }));
 vi.mock('../common/SandboxTestsPanel', async () => {
   const { useEffect } = await import('react');
+  const SandboxTestsPanelMock = ({
+    changeSetId,
+    onChanged,
+  }: {
+    changeSetId: string;
+    onChanged: () => void;
+  }) => {
+    useEffect(() => {
+      mounts.results(changeSetId);
+    }, []);
+    return <button onClick={onChanged}>Results changed</button>;
+  };
   return {
-    default: ({
-      changeSetId,
-      onChanged,
-    }: {
-      changeSetId: string;
-      onChanged: () => void;
-    }) => {
-      useEffect(() => {
-        mounts.results(changeSetId);
-      }, []);
-      return <button onClick={onChanged}>Results changed</button>;
-    },
+    default: SandboxTestsPanelMock,
   };
 });
 

@@ -1,7 +1,7 @@
 // Agent mission service for submitting/tracking AgentPersona missions
 // (patient-agnostic — no X-Patient-ID; mirrors the digital-twin mission contract
 // used by AgentConversationModal, minus per-patient scoping)
-import FHIR from 'fhirclient';
+import { ready } from 'fhirclient/browser';
 import { getAuthenticatedHeaders } from './auth/oidc';
 import { extractOperationOutcomeText } from '../utils/fhirError';
 import {
@@ -24,12 +24,6 @@ const getApiProxyUrl = (url: string): string => {
 
 // Use proxy URL in development mode
 AGENT_API_BASE_URL = getApiProxyUrl(AGENT_API_BASE_URL);
-console.log(
-  'Agent API Base URL:',
-  import.meta.env.VITE_AGENT_API_BASE_URL,
-  '→',
-  AGENT_API_BASE_URL,
-);
 
 const API_KEY = import.meta.env.VITE_API_KEY;
 if (!API_KEY && import.meta.env.DEV) {
@@ -82,7 +76,7 @@ const buildAuthHeaders = async (): Promise<Record<string, string>> => {
   let tenantId: string | null = resolveTenantId();
 
   try {
-    const smartClient = await FHIR.oauth2.ready();
+    const smartClient = await ready();
     accessToken = smartClient.state.tokenResponse?.access_token;
     const smartTenant = (smartClient.state as any)?.tenantId;
     if (!tenantId && smartTenant) tenantId = smartTenant;

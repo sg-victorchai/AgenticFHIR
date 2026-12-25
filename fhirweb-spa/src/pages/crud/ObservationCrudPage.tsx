@@ -23,6 +23,7 @@ const ObservationCrudPage: React.FC = () => {
   // State to control view/edit mode - new records start in edit mode, existing in view mode
   const [isEditMode, setIsEditMode] = useState<boolean>(!resourceId);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+  const [isDeletePending, setIsDeletePending] = useState(false);
 
   // State for form
   const [formData, setFormData] = useState<Partial<Observation>>({
@@ -58,7 +59,7 @@ const ObservationCrudPage: React.FC = () => {
   const { data: existingResource, isLoading: isLoadingResource } =
     useGetResourceByIdQuery(
       { resourceType: 'Observation', id: resourceId || '' },
-      { skip: !resourceId },
+      { skip: !resourceId || isDeletePending },
     );
 
   // Mutations
@@ -313,13 +314,13 @@ const ObservationCrudPage: React.FC = () => {
           resourceType: 'Observation',
           id: resourceId,
           resource: cleanedFormData as Observation,
-        });
+        }).unwrap();
       } else {
         // Create new resource
         await createResource({
           resourceType: 'Observation',
           resource: cleanedFormData as Observation,
-        });
+        }).unwrap();
       }
       // Navigate back to list view after successful operation
       navigate(`/patient/${patientId}/observation`);
@@ -336,13 +337,15 @@ const ObservationCrudPage: React.FC = () => {
   const handleDelete = async () => {
     if (!resourceId) return;
 
+    setIsDeletePending(true);
     try {
       await deleteResource({
         resourceType: 'Observation',
         id: resourceId,
-      });
+      }).unwrap();
       navigate(`/patient/${patientId}/observation`);
     } catch (error) {
+      setIsDeletePending(false);
       console.error('Error deleting observation:', error);
       alert(
         getOperationOutcomeMessage(error) ||

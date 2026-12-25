@@ -15,6 +15,13 @@ const identity = vi.hoisted(() => ({
     id: string;
     name: string;
   } | null,
+  onSseEvent: null as
+    | ((event: {
+        resourceType: string;
+        action: 'create' | 'update' | 'delete';
+        resourceId: string;
+      }) => void)
+    | null,
 }));
 vi.mock('react-redux', () => ({
   useSelector: (selector: (state: unknown) => unknown) =>
@@ -24,32 +31,16 @@ vi.mock('../contexts/FHIRContext', () => ({
   useFHIR: () => ({ client: null }),
 }));
 vi.mock('../hooks/useSSESubscription', () => ({
-  useSSESubscription: () => ({
-    isConnected: true,
-    events: [
-      { resourceType: 'System', action: 'connecte', resourceId: 'connection' },
-      { resourceType: 'System', action: 'heartbeat', resourceId: 'heartbeat' },
-      {
-        resourceType: 'AgentInterventionRequest',
-        action: 'create',
-        resourceId: 'request',
-      },
-    ],
-    disconnect: vi.fn(),
-  }),
-}));
-vi.mock('../components/common/NotificationToast', () => ({
-  NotificationContainer: ({
-    events,
-  }: {
-    events: Array<{ resourceType: string }>;
-  }) => (
-    <div>
-      {events.map((event) => (
-        <span key={event.resourceType}>{event.resourceType} notification</span>
-      ))}
-    </div>
-  ),
+  useSSESubscription: (options: {
+    onEvent?: (event: {
+      resourceType: string;
+      action: 'create' | 'update' | 'delete';
+      resourceId: string;
+    }) => void;
+  }) => {
+    identity.onSseEvent = options.onEvent ?? null;
+    return { isConnected: true, disconnect: vi.fn() };
+  },
 }));
 vi.mock('../services/agentMissionService', () => ({
   agentMissionService: {
@@ -79,7 +70,7 @@ afterEach(() => {
 });
 
 describe('CareCoordinatorPage', () => {
-  it('hides connection and heartbeat notifications and submits the current user ID', async () => {
+  it('refreshes interventions without showing a toast and submits the current user ID', async () => {
     render(
       <MemoryRouter>
         <CareCoordinatorPage />
@@ -88,12 +79,24 @@ describe('CareCoordinatorPage', () => {
     const delegator = screen.getByLabelText(/Delegated by/);
     expect(delegator).toHaveValue('Victor Chai (user-123)');
     expect(delegator).toHaveAttribute('readonly');
-    expect(screen.queryByText('System notification')).toBeNull();
-    expect(
-      screen.getByText('AgentInterventionRequest notification'),
-    ).toBeVisible();
+    expect(screen.queryByText(/notification/)).toBeNull();
     expect(await screen.findByText('Minimum Patient Age')).toBeVisible();
     expect(screen.getByDisplayValue('45')).toBeEnabled();
+
+    expect(agentMissionService.getPendingInterventions).toHaveBeenCalledTimes(
+      1,
+    );
+    identity.onSseEvent?.({
+      resourceType: 'AgentInterventionRequest',
+      action: 'create',
+      resourceId: 'request',
+    });
+    await waitFor(() =>
+      expect(agentMissionService.getPendingInterventions).toHaveBeenCalledTimes(
+        2,
+      ),
+    );
+
     fireEvent.click(screen.getByRole('button', { name: 'Submit Mission' }));
     await waitFor(() =>
       expect(agentMissionService.submitMission).toHaveBeenCalledWith(

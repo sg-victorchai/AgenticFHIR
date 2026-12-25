@@ -17,10 +17,6 @@ export const EventMonitorPage: React.FC = () => {
       topics: selectedTopics,
       actions: selectedActions,
       autoConnect: true,
-      onEvent: (event) => {
-        // Play notification sound or trigger browser notification
-        console.log('New event received:', event);
-      },
     });
 
   const availableTopics = [

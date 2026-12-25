@@ -8,6 +8,7 @@ import {
 } from '../../store/slices/authSlice';
 import { getOidcUserName, oidcUserManager } from '../../services/auth/oidc';
 import SessionTimeoutManager from './SessionTimeoutManager';
+import { clearRecentPatientCache } from '../../utils/recentPatients';
 
 const OidcAuthBootstrap: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -57,9 +58,13 @@ const OidcAuthBootstrap: React.FC<{ children: React.ReactNode }> = ({
       );
     };
     const handleUserUnloaded = () => {
-      if (mounted) dispatch(loginFailure('Not authenticated'));
+      if (mounted) {
+        clearRecentPatientCache();
+        dispatch(loginFailure('Not authenticated'));
+      }
     };
     const forceLogout = () => {
+      clearRecentPatientCache();
       void oidcUserManager.removeUser();
       if (mounted) {
         dispatch(loginFailure('Session expired. Please sign in again.'));

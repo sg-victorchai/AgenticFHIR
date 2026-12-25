@@ -9,7 +9,7 @@ import {
 } from '../services/fhir/client';
 import { RootState } from '../store';
 import { getOperationOutcomeMessage } from '../utils/fhirError';
-import AiConsultPatientPicker from '../components/clinician/AiConsultPatientPicker';
+import AiConsultPatientPicker from '../components/clinical/AiConsultPatientPicker';
 import {
   applyCallPatient,
   applyCollectPayment,
@@ -681,6 +681,7 @@ const PatientQueuePage: React.FC = () => {
   );
   const [updateResource, { isLoading: isUpdating }] =
     useUpdateResourceMutation();
+  const [actionError, setActionError] = useState('');
 
   const patientMap = new Map<string, Patient>();
   ((bundle as Bundle<Resource> | undefined)?.entry ?? []).forEach((e) => {
@@ -743,27 +744,35 @@ const PatientQueuePage: React.FC = () => {
   ) => {
     let updated: Encounter;
     if (action === 'call-patient') updated = applyCallPatient(encounter);
-    else if (action === 'start-consult') {
+    else if (action === 'start-consult')
       updated = applyStartConsult(encounter);
-      await updateResource({
-        resourceType: 'Encounter',
-        id: encounter.id!,
-        resource: updated as any,
-      });
-      navigate(
-        `/patient/${getPatientId(encounter)}/encounter/${encounter.id}/consult`,
-      );
-      return;
-    } else if (action === 'collect-medication')
+    else if (action === 'collect-medication')
       updated = applyMedicationDispense(encounter);
     else if (action === 'collect-payment')
       updated = applyCollectPayment(encounter);
     else updated = { ...encounter, status: 'cancelled' } as Encounter;
-    await updateResource({
-      resourceType: 'Encounter',
-      id: encounter.id!,
-      resource: updated as any,
-    });
+
+    setActionError('');
+    try {
+      await updateResource({
+        resourceType: 'Encounter',
+        id: encounter.id!,
+        resource: updated as any,
+      }).unwrap();
+    } catch (error) {
+      setActionError(
+        getOperationOutcomeMessage(error) ||
+          'Failed to update the visit. Please try again.',
+      );
+      return;
+    }
+
+    if (action === 'start-consult') {
+      navigate(
+        `/patient/${getPatientId(encounter)}/encounter/${encounter.id}/consult`,
+      );
+      return;
+    }
     refetch();
   };
 
@@ -966,6 +975,15 @@ const PatientQueuePage: React.FC = () => {
         <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 sm:px-5 py-3 sm:py-4 mb-6 text-sm">
           {getOperationOutcomeMessage(error) ||
             'Failed to load encounters. Please refresh.'}
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 sm:px-5 py-3 sm:py-4 mb-6 text-sm"
+        >
+          {actionError}
         </div>
       )}
 

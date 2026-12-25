@@ -139,8 +139,15 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   };
 
   useEffect(() => {
+    if (conversations.length === 0) return;
+    if (mode === 'panel') {
+      if (modalRef.current) {
+        modalRef.current.scrollTop = modalRef.current.scrollHeight;
+      }
+      return;
+    }
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [conversations]);
+  }, [conversations, mode]);
 
   useLayoutEffect(() => {
     const element = inputRef.current;
@@ -447,9 +454,12 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
   const content = (
     <div
       ref={modalRef}
+      data-testid={
+        mode === 'panel' ? 'agent-conversation-panel-layout' : undefined
+      }
       className={
         mode === 'panel'
-          ? 'h-full flex flex-col'
+          ? 'h-full min-h-0 w-full overflow-y-auto md:flex md:flex-col md:h-auto md:flex-1 md:overflow-y-auto md:m-4'
           : 'bg-white rounded-t-xl sm:rounded-xl shadow-xl w-full sm:absolute sm:w-[46.2rem] sm:min-w-[36rem] sm:max-w-[95vw] sm:resize sm:overflow-auto max-h-[90vh] sm:max-h-[85vh] flex flex-col'
       }
     >
@@ -481,7 +491,12 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
+      <div
+        data-testid={
+          mode === 'panel' ? 'agent-conversation-transcript' : undefined
+        }
+        className="px-4 py-3 space-y-2"
+      >
         <AgentConversationTranscript
           conversations={conversations}
           mode={mode}
@@ -526,7 +541,7 @@ export const AgentConversationModal: React.FC<AgentConversationModalProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
-      <div className="border-t border-gray-200 px-4 py-3 bg-gray-50">
+      <div className="shrink-0 border-t border-gray-200 px-4 py-3 bg-gray-50">
         <form onSubmit={handleSendMessage} className="flex gap-2">
           <textarea
             ref={inputRef}

@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store';
 import { useSSESubscription } from '../hooks/useSSESubscription';
-import { NotificationContainer } from '../components/common/NotificationToast';
 import { agentMissionService } from '../services/agentMissionService';
 import { useFHIR } from '../contexts/FHIRContext';
 import {
@@ -615,7 +614,7 @@ const CareCoordinatorPage: React.FC = () => {
     return () => clearInterval(intervalId);
   }, [activeMission?.missionId, activeMission?.status]);
 
-  const { isConnected, events, disconnect } = useSSESubscription({
+  const { isConnected, disconnect } = useSSESubscription({
     topics: ['AgentInterventionRequest'],
     actions: ['create', 'update'],
     autoConnect: true,
@@ -815,17 +814,6 @@ const CareCoordinatorPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="container mx-auto px-4 py-10 max-w-4xl">
-        <NotificationContainer
-          events={events.filter(
-            (event) =>
-              !(
-                event.resourceType?.toLowerCase() === 'system' &&
-                (event.action?.toLowerCase().startsWith('connect') ||
-                  event.action?.toLowerCase().startsWith('heartbeat'))
-              ),
-          )}
-        />
-
         {/* Header */}
         <div className="flex items-start justify-between gap-4 flex-wrap mb-8">
           <div className="flex items-start gap-4">

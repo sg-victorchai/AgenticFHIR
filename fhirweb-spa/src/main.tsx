@@ -9,6 +9,9 @@ import { store } from './store';
 import App from './App.tsx';
 import './styles/index.css';
 import OidcAuthBootstrap from './components/auth/OidcAuthBootstrap';
+import { removeLegacyRecentPatients } from './utils/recentPatients';
+
+removeLegacyRecentPatients();
 
 const queryClient = new QueryClient({
   defaultOptions: {

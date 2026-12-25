@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import FHIR from 'fhirclient';
+import { ready } from 'fhirclient/browser';
 import { setRole } from '../store/slices/uiSlice';
 import { useFHIR } from '../contexts/FHIRContext';
 import { RootState } from '../store';
-import AiConsultPatientPicker from '../components/clinician/AiConsultPatientPicker';
+import AiConsultPatientPicker from '../components/clinical/AiConsultPatientPicker';
 
 const SMART_PATIENT_ID_KEY = 'smartPatientId';
 
@@ -113,7 +113,7 @@ const RoleSelectionPage: React.FC = () => {
       if (urlParams.has('state')) {
         setIsRedirecting(true);
         try {
-          const smartClient = await FHIR.oauth2.ready();
+          const smartClient = await ready();
           await reinitializeClient();
           const patientId = smartClient.patient.id;
           if (patientId)

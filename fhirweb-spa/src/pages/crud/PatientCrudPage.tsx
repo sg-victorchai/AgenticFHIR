@@ -364,7 +364,7 @@ const PatientCrudPage: React.FC = () => {
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>,
   ) => {
     const { name, value } = e.target;
-    console.log(`Changed ${name} to ${value}`); // Add logging to debug
+
 
     if (name.startsWith('name.')) {
       const [_, index, field] = name.split('.');

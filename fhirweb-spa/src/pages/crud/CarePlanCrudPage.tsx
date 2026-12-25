@@ -24,6 +24,7 @@ const CarePlanCrudPage: React.FC = () => {
   // Default to edit mode for new resources, view mode for existing ones
   const [isEditMode, setIsEditMode] = useState(!resourceId);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+  const [isDeletePending, setIsDeletePending] = useState(false);
 
   // State for form
   const [formData, setFormData] = useState<Partial<CarePlan>>({
@@ -45,7 +46,7 @@ const CarePlanCrudPage: React.FC = () => {
   const { data: existingResource, isLoading: isLoadingResource } =
     useGetResourceByIdQuery(
       { resourceType: 'CarePlan', id: resourceId || '' },
-      { skip: !resourceId },
+      { skip: !resourceId || isDeletePending },
     );
 
   // Mutations
@@ -107,13 +108,13 @@ const CarePlanCrudPage: React.FC = () => {
           resourceType: 'CarePlan',
           id: resourceId,
           resource: formData as CarePlan,
-        });
+        }).unwrap();
       } else {
         // Create new resource
         await createResource({
           resourceType: 'CarePlan',
           resource: formData as CarePlan,
-        });
+        }).unwrap();
       }
       // Navigate back to list view after successful operation
       navigate(`/patient/${patientId}/careplan`);
@@ -130,13 +131,15 @@ const CarePlanCrudPage: React.FC = () => {
   const handleDelete = async () => {
     if (!resourceId) return;
 
+    setIsDeletePending(true);
     try {
       await deleteResource({
         resourceType: 'CarePlan',
         id: resourceId,
-      });
+      }).unwrap();
       navigate(`/patient/${patientId}/careplan`);
     } catch (error) {
+      setIsDeletePending(false);
       console.error('Error deleting care plan:', error);
       alert(
         getOperationOutcomeMessage(error) ||

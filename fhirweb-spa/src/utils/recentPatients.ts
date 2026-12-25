@@ -1,28 +1,88 @@
-export interface RecentPatient {
-  id: string;
-  name: string;
-  mrn?: string;
-  viewedAt: string;
-}
+import { resolveTenantId } from './tenantContext';
 
-const STORAGE_KEY = 'ai-consult-recent-patients';
+const LEGACY_STORAGE_KEY = 'ai-consult-recent-patients';
+const STORAGE_KEY_PREFIX = 'ai-consult-recent-patient-ids:';
 const MAX_RECENT = 6;
 
-export const getRecentPatients = (): RecentPatient[] => {
+export const createRecentPatientScope = (
+  userId?: string | null,
+  tenantId?: string | null,
+): string | null => {
+  if (!userId) return null;
+  const tenant =
+    tenantId ||
+    resolveTenantId() ||
+    import.meta.env.VITE_TENANT_ID ||
+    'default';
+  return `${encodeURIComponent(userId)}:${encodeURIComponent(tenant)}`;
+};
+
+const storageKey = (scope: string) => `${STORAGE_KEY_PREFIX}${scope}`;
+
+export const removeLegacyRecentPatients = () => {
   try {
-    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-    return Array.isArray(value) ? value : [];
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable in restricted browser contexts.
+  }
+};
+
+export const clearRecentPatientCache = () => {
+  removeLegacyRecentPatients();
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith(STORAGE_KEY_PREFIX)) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Storage may be unavailable in restricted browser contexts.
+  }
+};
+
+const removeOtherScopes = (currentKey: string) => {
+  for (let index = sessionStorage.length - 1; index >= 0; index--) {
+    const key = sessionStorage.key(index);
+    if (key?.startsWith(STORAGE_KEY_PREFIX) && key !== currentKey) {
+      sessionStorage.removeItem(key);
+    }
+  }
+};
+
+export const getRecentPatientIds = (scope: string | null): string[] => {
+  removeLegacyRecentPatients();
+  if (!scope) return [];
+
+  try {
+    const key = storageKey(scope);
+    removeOtherScopes(key);
+    const value = JSON.parse(sessionStorage.getItem(key) || '[]');
+    if (!Array.isArray(value)) return [];
+    return [
+      ...new Set(
+        value.filter(
+          (id): id is string => typeof id === 'string' && id.length > 0,
+        ),
+      ),
+    ].slice(0, MAX_RECENT);
   } catch {
     return [];
   }
 };
 
 export const rememberRecentPatient = (
-  patient: Omit<RecentPatient, 'viewedAt'>,
+  patientId: string,
+  scope: string | null,
 ) => {
-  const list = [
-    { ...patient, viewedAt: new Date().toISOString() },
-    ...getRecentPatients().filter((item) => item.id !== patient.id),
-  ].slice(0, MAX_RECENT);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  removeLegacyRecentPatients();
+  if (!scope) return;
+
+  try {
+    const ids = [
+      patientId,
+      ...getRecentPatientIds(scope).filter((id) => id !== patientId),
+    ].slice(0, MAX_RECENT);
+    sessionStorage.setItem(storageKey(scope), JSON.stringify(ids));
+  } catch {
+    // Keep patient navigation working if browser storage is unavailable.
+  }
 };

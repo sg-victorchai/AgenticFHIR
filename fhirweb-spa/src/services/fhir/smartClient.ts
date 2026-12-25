@@ -1,57 +1,36 @@
-import FHIR from 'fhirclient';
-import Client from 'fhir-kit-client';
+import { ready } from 'fhirclient/browser';
+import { Client } from 'fhir-kit-client';
 
-// Check if we're in a SMART context
+const readStored = (key: string): any => {
+  try {
+    return JSON.parse(sessionStorage.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
+};
+
+// Check if we're in a SMART context. This only decides which client and screens
+// to use; the FHIR server is what authorizes requests.
 export const isSMARTContext = (): boolean => {
   // The first-party OIDC callback also contains `state`; it is not a SMART
   // launch and must be handled by AuthCallbackPage instead.
   if (window.location.pathname.endsWith('/callback')) {
     return false;
   }
-  // Check URL parameters - if we have 'state' param, we're returning from OAuth
-  const urlParams = new URLSearchParams(window.location.search);
-  const hasStateParam = urlParams.has('state');
-
-  console.log('Checking SMART context - has state param:', hasStateParam);
-  console.log('Current URL:', window.location.href);
-
-  if (hasStateParam) {
-    return true;
-  }
-
-  // Also check if SMART state exists in sessionStorage
-  // The fhirclient library stores state with a specific pattern
-  try {
-    const keys = Object.keys(sessionStorage);
-    console.log('SessionStorage keys:', keys);
-
-    for (const key of keys) {
-      const value = sessionStorage.getItem(key);
-      if (value) {
-        try {
-          const parsed = JSON.parse(value);
-          // Check if this looks like SMART state
-          if (parsed && (parsed.serverUrl || parsed.tokenResponse)) {
-            console.log('Found SMART state in sessionStorage:', key);
-            return true;
-          }
-        } catch (parseError) {
-          // Silently continue - not all sessionStorage items are JSON
-          // This is expected behavior when checking all storage keys
-        }
-      }
-    }
-  } catch (error) {
-    console.error('Error checking sessionStorage:', error);
-  }
-
-  return false;
+  // fhirclient stores each launch under its `state` value, and records the
+  // active one in SMART_KEY. A `state` parameter alone proves nothing.
+  const urlState = new URLSearchParams(window.location.search).get('state');
+  const key = urlState ?? readStored('SMART_KEY');
+  const launch = typeof key === 'string' ? readStored(key) : null;
+  if (!launch?.serverUrl) return false;
+  // On the way back from the EHR there is no token yet.
+  return Boolean(urlState || launch.tokenResponse?.access_token);
 };
 
 // Get the SMART client instance
 export const getSMARTClient = async () => {
   try {
-    const client = await FHIR.oauth2.ready();
+    const client = await ready();
     return client;
   } catch (error) {
     console.error('Error initializing SMART client:', error);
@@ -63,7 +42,6 @@ export const getSMARTClient = async () => {
 export const createAuthenticatedFHIRClient = async (): Promise<Client> => {
   const smartClient = await getSMARTClient();
   const accessToken = smartClient.state.tokenResponse?.access_token;
-  console.log('SmartOnFHIR: serverUrl', smartClient.state.serverUrl);
   return new Client({
     baseUrl: smartClient.state.serverUrl,
     customHeaders: {
